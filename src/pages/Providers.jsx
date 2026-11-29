@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellRing, Copy, KeyRound, Lock, Moon, Pencil, Plus, RefreshCw, RotateCcw, Save, Send, Shield, SlidersHorizontal, Smartphone, Sparkles, Trash2, Users } from 'lucide-react';
+import { Bell, BellRing, Copy, KeyRound, Lock, Moon, Pencil, Plus, RefreshCw, RotateCcw, Save, Send, Shield, SlidersHorizontal, Smartphone, Sparkles, Trash2, Users, Wand2 } from 'lucide-react';
 import { bridge, coolify } from '../api.js';
 import { useT } from '../i18n.jsx';
 import { useNotifications } from '../notifications.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, Skeleton, useAction, useLoad, useToast, useMore } from '../ui.jsx';
-import { hasProvIcon, provIconFor } from '../ProvIcon.jsx';
+import { ProvIcon, hasProvIcon, provIconFor } from '../ProvIcon.jsx';
 import { BotSelect } from './Bots.jsx';
 
 function ProactivityAndChannelsCard({ providers, part }) {
@@ -316,6 +316,96 @@ function ChatOverrides({ providers }) {
   );
 }
 
+const REVIEW_OPTS = [['auto', 'Automática'], ['always', 'Sempre'], ['off', 'Desligada']];
+function pressureKind(v, max) { return v >= max ? 'err' : v >= max * 0.7 ? 'warn' : 'ok'; }
+
+// Roteamento Automático (/auto): modelo por complexidade, provedor automático e revisão nas delegações.
+// Sempre salva mesclando com settings.routing atual (preserva fallbackOrder, tierModels etc.).
+function AutoRoutingCard() {
+  const cfg = useLoad(() => bridge.getSettings(), [], { interval: 30000 });
+  const [busy, run] = useAction();
+  const [status, setStatus] = useState(null);
+  const [adv, setAdv] = useState({ maxPressure: 85, maxConcurrent: 3 });
+  const r = cfg.data?.routing || {};
+  useEffect(() => {
+    if (!cfg.data) return;
+    setStatus(cfg.data.routingStatus || null);
+    setAdv({ maxPressure: Number(r.maxPressure ?? 85), maxConcurrent: Number(r.maxConcurrent ?? 3) });
+  }, [cfg.data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const save = (patch, msg) => run('auto', async () => {
+    const fresh = await bridge.getSettings().catch(() => cfg.data);
+    const res = await bridge.settings({ routing: { ...(fresh?.routing || r), ...patch } });
+    if (res?.routingStatus) setStatus(res.routingStatus);
+    return res;
+  }, msg).then(() => cfg.reload(true));
+
+  const review = r.delegReview || 'auto';
+  const on = Boolean(r.autoTier) || Boolean(r.autoProvider);
+  const provs = Object.entries(status?.providers || {});
+  const maxP = Number(r.maxPressure ?? 85);
+  const advDirty = adv.maxPressure !== Number(r.maxPressure ?? 85) || adv.maxConcurrent !== Number(r.maxConcurrent ?? 3);
+
+  return (
+    <Card title="Roteamento Automático (/auto)" icon={Wand2} actions={<Badge kind={on ? 'ok' : 'muted'}>{on ? 'Ativo' : 'Desligado'}</Badge>}>
+      {cfg.error && !cfg.data ? <ErrorBox error={cfg.error} onRetry={() => cfg.reload(true)} /> : !cfg.data ? <Skeleton rows={3} avatar={false} /> : (
+        <div className="stack">
+          <label className="check">
+            <input type="checkbox" checked={Boolean(r.autoTier)} disabled={busy === 'auto'} onChange={(e) => save({ autoTier: e.target.checked }, e.target.checked ? 'Modelo por complexidade ligado' : 'Modelo por complexidade desligado')} />
+            <span><b>Modelo por complexidade</b> · Escolhe o menor modelo compatível com a tarefa (light / standard / heavy)</span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={Boolean(r.autoProvider)} disabled={busy === 'auto'} onChange={(e) => save({ autoProvider: e.target.checked }, e.target.checked ? 'Provedor automático ligado' : 'Provedor automático desligado')} />
+            <span><b>Provedor automático</b> · Troca de provedor conforme disponibilidade, limites e carga</span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={Boolean(r.delegContinue)} disabled={busy === 'auto'} onChange={(e) => save({ delegContinue: e.target.checked }, 'Delegações atualizadas')} />
+            <span><b>Continuar sessão nas delegações</b> · Reaproveita a sessão anterior do especialista (desligado = sessão nova com resumo)</span>
+          </label>
+          <div className="auto-row">
+            <span className="small"><b>Revisão nas delegações</b></span>
+            <div className="seg" role="radiogroup" aria-label="Revisão nas delegações">
+              {REVIEW_OPTS.map(([v, label]) => (
+                <button key={v} type="button" role="radio" aria-checked={review === v} className={review === v ? 'on' : ''} disabled={busy === 'auto'} onClick={() => review !== v && save({ delegReview: v }, 'Revisão: ' + label)}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <details className="auto-adv">
+            <summary className="small muted">Avançado · pressão máx. {maxP}% · até {Number(r.maxConcurrent ?? 3)} simultâneas</summary>
+            <div className="form-grid">
+              <Field label="Limite de pressão (%)" hint="Acima disso o provedor é evitado">
+                <input type="number" min={10} max={100} step={5} value={adv.maxPressure} onChange={(e) => setAdv({ ...adv, maxPressure: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} />
+              </Field>
+              <Field label="Máx. simultâneas" hint="Execuções ativas por provedor">
+                <input type="number" min={1} max={20} step={1} value={adv.maxConcurrent} onChange={(e) => setAdv({ ...adv, maxConcurrent: Math.max(1, Math.min(50, Math.round(Number(e.target.value) || 1))) })} />
+              </Field>
+            </div>
+            <div className="row end"><Btn icon={Save} className="small" disabled={busy === 'auto' || !advDirty} onClick={() => save({ maxPressure: adv.maxPressure, maxConcurrent: adv.maxConcurrent }, 'Limites salvos')}>Salvar limites</Btn></div>
+          </details>
+          {provs.length > 0 && (
+            <div className="auto-provs">
+              <div className="muted small">Carga dos provedores{status?.at ? ' · ' + new Date(status.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</div>
+              {provs.map(([id, p]) => {
+                const pr = Math.max(0, Math.min(100, Math.round(Number(p?.pressure) || 0)));
+                const k = p?.available === false ? 'muted' : pressureKind(pr, maxP);
+                return (
+                  <div key={id} className={'auto-prov' + (p?.available === false ? ' off' : '')} title={`${id}: pressão ${pr}% · ${p?.active || 0} ativa(s)${p?.available === false ? ' · indisponível' : ''}`}>
+                    <span className="auto-prov-name">{hasProvIcon(id) && <ProvIcon id={id} size={14} title={false} />}<span className="ellipsis">{id}</span></span>
+                    <span className={'auto-bar ' + k}><i style={{ width: pr + '%' }} /></span>
+                    <span className="mono small auto-prov-num">{p?.available === false ? 'off' : pr + '%'}</span>
+                    <span className="mono small muted auto-prov-num">{p?.active || 0}▶</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <p className="muted small" style={{ margin: 0 }}>Por conversa: use o botão <b>Auto</b> no chat (ou <code className="mono">/auto lock|unlock</code>) para fixar modelo e provedor.</p>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function RouterShortcutsAndGuestsCard({ providers, part }) {
   const toast = useToast();
   const cfg = useLoad(() => bridge.getSettings(), []);
@@ -347,6 +437,7 @@ function RouterShortcutsAndGuestsCard({ providers, part }) {
   const saveRouting = () => run('rt', () => bridge.settings({
     startupNotify,
     routing: {
+      ...(cfg.data?.routing || {}),
       enabled: routing.enabled,
       fallbackOrder: routing.fallbackOrder.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean),
       lightRouting: routing.lightRouting,
@@ -535,6 +626,7 @@ export default function Providers() {
           </>}
 
           {tab === 'auto' && <>
+            <AutoRoutingCard />
             <ProactivityAndChannelsCard providers={data} part="auto" />
             <RouterShortcutsAndGuestsCard providers={data} part="auto" />
           </>}

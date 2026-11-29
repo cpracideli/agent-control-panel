@@ -1683,6 +1683,7 @@ export default function Chat({ openMore, me }) {
   const skillsL = useLoad(() => bridge.skills(), [], { interval: 60000, cacheKey: '/bridge/skills' });
   const activityL = useLoad(() => bridge.activity(), [], { interval: 15000, cacheKey: '/bridge/activity' });
   const compSt = useLoad(() => bridge.computerStatus(), [], { interval: 15000, cacheKey: '/bridge/computer/status' });
+  const settingsL = useLoad(() => bridge.getSettings(), [], { interval: 60000, cacheKey: '/bridge/settings' });
   const botsById = useMemo(() => Object.fromEntries((botsL.data || []).map((b) => [b.id, b])), [botsL.data]);
   const [listTab, setListTab] = useState('chats');
   const [showArchived, setShowArchived] = useState(false);
@@ -2276,6 +2277,22 @@ export default function Chat({ openMore, me }) {
     try { setChatInfo(await bridge.patchChat(current, b)); chats.reload(true); }
     catch (e) { setChatInfo(prev); toast(e.message, 'err'); }
   };
+  const [autoBusy, setAutoBusy] = useState(false);
+  const toggleAutoLock = async () => {
+    if (!info || autoBusy) return;
+    const locked = Boolean(info.autoLock || info.tierLock || info.providerLock);
+    const next = !locked;
+    const prev = chatInfo;
+    haptic('light');
+    setAutoBusy(true);
+    setChatInfo({ ...info, autoLock: next, tierLock: next, providerLock: next });
+    try {
+      setChatInfo(await bridge.patchChat(current, { autoLock: next }));
+      chats.reload(true);
+      toast(next ? 'Auto fixo: modelo e provedor travados nesta conversa' : 'Roteamento automático liberado nesta conversa');
+    } catch (e) { setChatInfo(prev); toast(e.message, 'err'); }
+    finally { setAutoBusy(false); }
+  };
   const remove = async (targetId = current) => {
     if (!(await confirm(t('chat.deleteConfirm')))) return;
     try {
@@ -2696,6 +2713,23 @@ export default function Chat({ openMore, me }) {
                     {activeLimit && <AlertTriangle size={13} className="model-limit-ic" aria-hidden="true" />}
                   </button>
                 )}
+                {info && (() => {
+                  const rt = settingsL.data?.routing;
+                  const globalOn = !rt || Boolean(rt.autoTier || rt.autoProvider);
+                  const locked = Boolean(info.autoLock || info.tierLock || info.providerLock);
+                  const partial = locked && !(info.tierLock && info.providerLock) && !info.autoLock;
+                  const tip = locked
+                    ? (partial ? (info.tierLock ? 'Modelo fixo' : 'Provedor fixo') + ' nesta conversa' : 'Modelo e provedor fixos nesta conversa') + ' · toque para liberar o /auto'
+                    : globalOn ? 'Roteamento automático ativo nesta conversa · toque para fixar modelo e provedor'
+                      : '/auto está desligado nas Configurações · a trava só vale quando ele for ligado';
+                  return (
+                    <button type="button" className={'auto-pill press' + (locked ? ' locked' : globalOn ? ' on' : ' muted')}
+                      onClick={toggleAutoLock} disabled={autoBusy} aria-pressed={!locked} aria-label={tip} title={tip}>
+                      {locked ? <Lock size={13} /> : <Wand2 size={13} />}
+                      <span>{locked ? 'Fixo' : 'Auto'}</span>
+                    </button>
+                  );
+                })()}
               </div>
               <span className="grow" />
               {empty && canRecord() && (

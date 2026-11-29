@@ -3344,3 +3344,27 @@ html.in-call .dock, html.in-call .composer-dock { visibility: hidden; }
 }
 .tr-wf-name-rich { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .tr-wf-name-rich .bot-avatar, .tr-wf-name-rich .prov-ic { flex: none; }
+
+/* ---------- Roteamento Automático (/auto): pill no chat + card nas Configurações ---------- */
+.auto-pill { flex: none; height: 32px; padding: 0 11px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--muted); transition: background-color .18s ease, color .18s ease, transform .12s ease; }
+.auto-pill.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.auto-pill.locked { background: color-mix(in srgb, var(--warn, #ff9f0a) 15%, transparent); color: var(--warn, #ff9f0a); }
+.auto-pill.muted { opacity: .7; }
+.auto-pill:disabled { opacity: .55; }
+.chat.term .auto-pill { border-radius: 6px; font-family: var(--mono); font-size: 12px; height: 30px; background: #2a2927; color: var(--t-fg); }
+.chat.term .auto-pill.on { color: var(--t-ok, #4ec9b0); }
+.chat.term .auto-pill.locked { color: var(--t-warn, #e5c07b); }
+@media (max-width: 420px) { .auto-pill { width: 42px; height: 42px; padding: 0; justify-content: center; } .auto-pill svg { width: 16px; height: 16px; } .auto-pill span { display: none; } }
+.auto-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.auto-adv summary { cursor: pointer; padding: 4px 0; }
+.auto-adv[open] summary { margin-bottom: 8px; }
+.auto-provs { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; background: var(--sunken); }
+.auto-prov { display: grid; grid-template-columns: minmax(90px, 140px) 1fr 42px 34px; align-items: center; gap: 8px; }
+.auto-prov.off { opacity: .5; }
+.auto-prov-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
+.auto-prov-num { text-align: right; }
+.auto-bar { height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden; }
+.auto-bar i { display: block; height: 100%; border-radius: inherit; background: var(--ok); transition: width .3s ease; }
+.auto-bar.warn i { background: var(--warn, #ff9f0a); }
+.auto-bar.err i { background: var(--err); }
+.auto-bar.muted i { background: var(--muted); }
