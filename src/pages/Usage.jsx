@@ -111,9 +111,11 @@ const PROVIDER_CHART_COLORS = {
   antigravity: 'var(--chart-2)',
   copilot: 'var(--chart-3)',
   opencode: 'var(--chart-4)',
+  deepseek: '#4D6BFE',
 };
 const CopilotIcon = provIconFor('copilot');
 const OpencodeIcon = provIconFor('opencode');
+const DeepseekIcon = provIconFor('deepseek');
 const fmtDec = (lang, n) => new Intl.NumberFormat(lang, { maximumFractionDigits: n >= 100 ? 0 : 2 }).format(n || 0);
 
 function providerEntries(collection) {
@@ -181,7 +183,7 @@ function providerUsageRows(data, metadata) {
   addIds(data?.providers);
   for (const day of Array.isArray(data?.days) ? data.days : []) {
     addIds(day?.providers);
-    for (const id of ['claude', 'antigravity', 'copilot', 'opencode']) {
+    for (const id of ['claude', 'antigravity', 'deepseek', 'copilot', 'opencode']) {
       if (day?.[id]) addIds({ [id]: day[id] });
     }
   }
@@ -216,7 +218,7 @@ function ProviderSummary({ providers, lang, f, t }) {
         const key = providerKey(provider.id);
         const hasMetrics = metricFields.some((field) => provider.total[field] != null) || provider.total.msgs != null || provider.total.credits != null;
         const hasHistory = provider.days.some((day) => metricFields.some((field) => day[field] != null) || day.msgs != null || day.credits != null);
-        const estimatedCost = key === 'antigravity';
+        const estimatedCost = key === 'antigravity' || key === 'deepseek';
         const showCredits = provider.total.cost == null && (provider.total.credits != null || key === 'copilot');
         const runsVal = metricValue(provider.total, 'runs');
         return (
@@ -457,6 +459,56 @@ function OpencodeBody({ oc, lang, f, t }) {
   );
 }
 
+function fmtBalance(lang, amount, currency = 'USD') {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '—';
+  const digits = n > 0 && n < 0.01 ? 4 : 2;
+  try {
+    return new Intl.NumberFormat(lang, {
+      style: 'currency',
+      currency: currency || 'USD',
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(n);
+  } catch {
+    return `$${n.toFixed(digits)}`;
+  }
+}
+
+function DeepseekBalanceBody({ ds, lang, t }) {
+  const currency = ds.currency || 'USD';
+  const total = Number(ds.totalBalance);
+  const toppedUp = ds.toppedUpBalance != null && ds.toppedUpBalance !== '' ? Number(ds.toppedUpBalance) : null;
+  const granted = ds.grantedBalance != null && ds.grantedBalance !== '' ? Number(ds.grantedBalance) : null;
+  const hasTopped = toppedUp != null && Number.isFinite(toppedUp) && toppedUp > 0;
+  const hasGranted = granted != null && Number.isFinite(granted) && granted > 0;
+  return (
+    <>
+      <div className="usage-ds-metrics">
+        <div>
+          <span className="muted small">{t('use.dsBalance')}</span>
+          <b className="usage-ds-total">{fmtBalance(lang, total, currency)}</b>
+        </div>
+        {hasTopped && (
+          <div>
+            <span className="muted small">{t('use.dsToppedUp')}</span>
+            <b>{fmtBalance(lang, toppedUp, currency)}</b>
+          </div>
+        )}
+        {hasGranted && (
+          <div>
+            <span className="muted small">{t('use.dsGranted')}</span>
+            <b>{fmtBalance(lang, granted, currency)}</b>
+          </div>
+        )}
+      </div>
+      {ds.isAvailable === false && (
+        <p className="small meter-err" style={{ margin: '8px 0 0' }}>{t('use.dsNoBalanceNote')}</p>
+      )}
+    </>
+  );
+}
+
 export default function Usage() {
   const t = useT();
   const f = useFmt();
@@ -531,7 +583,7 @@ export default function Usage() {
     <div className="stack">
       {providers.map((provider, index) => {
         const key = providerKey(provider.id);
-        const estimatedCost = metric === 'cost' && key === 'antigravity';
+        const estimatedCost = metric === 'cost' && (key === 'antigravity' || key === 'deepseek');
         const rows = series.map((entry) => {
           let raw;
           if (range === 'day') {
@@ -566,8 +618,11 @@ export default function Usage() {
   const agyMeters = d?.antigravity?.groups?.map((g) => (
     <Meter key={g.label + g.resetsAt} label={g.label} percent={g.percent} resetsAt={g.resetsAt} sub={t('use.models', { n: g.models.length })} />
   ));
+  const showDeepseek = Boolean(d?.deepseekBalance && d.deepseekBalance.ok);
   const showCopilot = Boolean(d?.copilot && (d.copilot.installed !== false || d.copilot.quotas?.length || d.copilot.month?.tokens > 0 || d.copilot.month?.credits > 0));
   const showOpencode = Boolean(d?.opencode && (d.opencode.installed !== false || d.opencode.month?.tokens > 0 || d.opencode.month?.messages > 0 || d.opencode.rateLimited));
+  const extraCount = [showDeepseek, showCopilot, showOpencode].filter(Boolean).length;
+  const dsAvail = d?.deepseekBalance?.isAvailable !== false;
   const cpBadge = d?.copilot?.planLabel || d?.copilot?.plan;
   const ocBadge = d?.opencode?.rateLimited ? t('use.ocLimitTitle') : (d?.opencode?.planLabel || t('use.freeLabel'));
   const spending = d?.spending && <SpendingCard spending={d.spending} routineForecasts={d.routineForecasts} onSaved={() => u.reload(true)} />;
@@ -587,6 +642,16 @@ export default function Usage() {
           {agyMeters}
           {!d && !u.error && <Skeleton rows={2} avatar={false} className="pad-row" />}
         </ListGroup>
+        {showDeepseek && (
+          <ListGroup
+            title={<span className="with-ic"><ProvIcon id="deepseek" size={14} /> {PROVIDER_NAMES.deepseek} <Badge kind={dsAvail ? 'ok' : 'err'}>{t(dsAvail ? 'use.dsAvailable' : 'use.dsUnavailable')}</Badge></span>}
+            footer={<LimitStatus v={d.deepseekBalance} as="span" />}
+          >
+            <div className="group-form">
+              <DeepseekBalanceBody ds={d.deepseekBalance} lang={lang} t={t} />
+            </div>
+          </ListGroup>
+        )}
         {showCopilot && (
           <ListGroup title={<span className="with-ic"><ProvIcon id="copilot" size={14} /> GitHub Copilot {cpBadge && <Badge>{cpBadge}</Badge>}</span>}
             footer={<LimitStatus v={d.copilot} as="span" />}>
@@ -633,8 +698,14 @@ export default function Usage() {
           {!d && !u.error && <Skeleton rows={2} avatar={false} />}
         </Card>
       </div>
-      {(showCopilot || showOpencode) && (
-        <div className={showCopilot && showOpencode ? 'grid2' : ''}>
+      {extraCount > 0 && (
+        <div className={extraCount > 1 ? 'grid2' : ''}>
+          {showDeepseek && (
+            <Card title={PROVIDER_NAMES.deepseek} icon={DeepseekIcon} actions={<Badge kind={dsAvail ? 'ok' : 'err'}>{t(dsAvail ? 'use.dsAvailable' : 'use.dsUnavailable')}</Badge>}>
+              <LimitStatus v={d.deepseekBalance} />
+              <DeepseekBalanceBody ds={d.deepseekBalance} lang={lang} t={t} />
+            </Card>
+          )}
           {showCopilot && (
             <Card title="GitHub Copilot" icon={CopilotIcon} actions={cpBadge && <Badge>{cpBadge}</Badge>}>
               <LimitStatus v={d.copilot} />

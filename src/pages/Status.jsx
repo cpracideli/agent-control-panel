@@ -61,6 +61,17 @@ export default function Status() {
         const ocDetail = u.opencode.error || [u.opencode.planLabel || 'Gratuito', u.opencode.month?.messages ? `${u.opencode.month.messages} resp. no mês` : ''].filter(Boolean).join(' · ');
         r.push({ s: ocState, t: 'OpenCode', d: ocDetail });
       }
+      if (u.deepseekBalance?.ok) {
+        const b = u.deepseekBalance;
+        const bal = Number(b.totalBalance);
+        const cur = b.currency || 'USD';
+        const fmtBal = Number.isFinite(bal) ? (cur === 'USD' ? `$${bal.toFixed(2)}` : `${bal.toFixed(2)} ${cur}`) : '—';
+        r.push({
+          s: b.isAvailable === false ? 'err' : (Number.isFinite(bal) && bal < 0.25 ? 'warn' : 'ok'),
+          t: 'DeepSeek (saldo)',
+          d: b.isAvailable === false ? `sem saldo (${fmtBal})` : `${fmtBal} disponíveis`,
+        });
+      }
       const sp = u.spending;
       if (sp) r.push({ s: sp.limitReached ? 'err' : sp.monthlyLimitUsd && sp.monthForecastUsd > sp.monthlyLimitUsd ? 'warn' : 'ok', t: 'Orçamento do mês', d: `$${sp.monthSpendUsd.toFixed(2)} gasto · previsão $${sp.monthForecastUsd.toFixed(2)}${sp.monthlyLimitUsd ? ' · teto $' + sp.monthlyLimitUsd : ''}` });
     }

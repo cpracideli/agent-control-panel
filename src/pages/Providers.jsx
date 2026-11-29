@@ -4,7 +4,7 @@ import { bridge, coolify } from '../api.js';
 import { useT } from '../i18n.jsx';
 import { useNotifications } from '../notifications.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, Skeleton, useAction, useLoad, useToast, useMore } from '../ui.jsx';
-import { provIconFor } from '../ProvIcon.jsx';
+import { hasProvIcon, provIconFor } from '../ProvIcon.jsx';
 import { BotSelect } from './Bots.jsx';
 
 function ProactivityAndChannelsCard({ providers, part }) {
@@ -285,17 +285,20 @@ function ChatOverrides({ providers }) {
       {!wa.length && chats.data && <p className="muted">{t('pr.noWa')}</p>}
       {vis_wa.map((c) => {
         const agy = c.provider === 'antigravity';
+        const ds = c.provider === 'deepseek';
         const prov = providers.providers.find((p) => p.id === c.provider) || providers.providers[0];
         const efforts = agy ? (prov?.models.find((m) => m.id === c.agyModel)?.efforts || []) : (prov?.efforts || []);
+        const sessId = agy ? c.agySession : (ds ? (c.dsSession || c.session) : c.session);
+        const curModel = agy ? c.agyModel : (ds ? (c.dsModel || c.model) : c.model);
         return (
           <div key={c.id} className="list-row wrap">
-            <div className="grow"><b className="with-ic"><Smartphone size={14} />{c.title}</b><div className="muted small">{t('chat.session', { id: (agy ? c.agySession : c.session).slice(0, 8) || t('common.none') })}</div></div>
+            <div className="grow"><b className="with-ic"><Smartphone size={14} />{c.title}</b><div className="muted small">{t('chat.session', { id: (sessId || '').slice(0, 8) || t('common.none') })}</div></div>
             <div className="row wrap">
               <select value={c.providerSet ? c.provider : ''} onChange={(e) => change(c.id, { provider: e.target.value })} aria-label={t('chat.provider')}>
                 <option value="">{t('common.default')} ({providers.defaultProvider})</option>
                 {providers.providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <select value={agy ? c.agyModel : c.model} onChange={(e) => change(c.id, agy ? { agyModel: e.target.value, agyEffort: '' } : { model: e.target.value })} aria-label={t('chat.model')}>
+              <select value={curModel || ''} onChange={(e) => change(c.id, agy ? { agyModel: e.target.value, agyEffort: '' } : ds ? { model: e.target.value, dsModel: e.target.value } : { model: e.target.value })} aria-label={t('chat.model')}>
                 <option value="">{t('common.defaultModel')}</option>
                 {prov.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </select>
@@ -375,7 +378,7 @@ function RouterShortcutsAndGuestsCard({ providers, part }) {
             <input type="checkbox" checked={routing.enabled} onChange={(e) => setRouting({ ...routing, enabled: e.target.checked })} />
             <span><b>Failover automático entre provedores</b> · Se um provedor falhar/der rate-limit, tenta o próximo da fila automaticamente</span>
           </label>
-          <Field label="Ordem de failover (vírgula)" hint="Valores: antigravity, claude, copilot, opencode, ollama, openai_compat">
+          <Field label="Ordem de failover (vírgula)" hint="Valores: antigravity, claude, deepseek, copilot, opencode, ollama, openai_compat">
             <input className="mono" value={routing.fallbackOrder} onChange={(e) => setRouting({ ...routing, fallbackOrder: e.target.value })} />
           </Field>
           <label className="check">
@@ -515,7 +518,7 @@ export default function Providers() {
 
           <div className="grid2">
             {data.providers.map((x) => (
-              <Card key={x.id} title={x.name} icon={(x.id === 'antigravity' || ['claude', 'copilot', 'opencode'].includes(x.id)) ? provIconFor(x.id) : Sparkles} actions={<Badge kind={x.installed ? 'ok' : 'err'}>{x.installed ? t('common.installed') : t('common.notInstalled')}</Badge>}>
+              <Card key={x.id} title={x.name} icon={hasProvIcon(x.id) ? provIconFor(x.id) : Sparkles} actions={<Badge kind={x.installed ? 'ok' : 'err'}>{x.installed ? t('common.installed') : t('common.notInstalled')}</Badge>}>
                 <dl className="kv">
                   <dt>{t('pr.version')}</dt><dd className="mono">{x.version || '—'}</dd>
                   {x.auth && <><dt>{t('pr.auth')}</dt><dd>{x.authKind ? t('pr.auth.' + x.authKind) : x.auth}</dd></>}

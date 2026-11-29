@@ -2022,6 +2022,10 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 6px; bord
 .usage-inline-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .usage-inline-metrics > div { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .usage-inline-metrics b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.usage-ds-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 10px; }
+.usage-ds-metrics > div { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.usage-ds-metrics b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.usage-ds-metrics .usage-ds-total { font-size: 18px; line-height: 1.2; }
 .use-sub { padding-top: 10px; border-top: .5px solid var(--sep); }
 .use-settings { border-top: .5px solid var(--sep); padding-top: 10px; }
 .use-settings summary { cursor: pointer; color: var(--accent, #0a84ff); font-size: 14px; font-weight: 500; list-style: none; }

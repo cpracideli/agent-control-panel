@@ -240,6 +240,7 @@ function formatLimitReason(t, limit) {
   if (limit.kind === 'weekly_sonnet') return t('limit.reason.weekly_sonnet', { p });
   if (limit.kind === 'group' && limit.groupLabel) return t('limit.reason.group', { g: limit.groupLabel, p });
   if (limit.kind === 'all_groups') return t('limit.reason.all_groups', { p });
+  if (limit.kind === 'balance') return t('limit.reason.balance', { p });
   return t('limit.reason.generic', { p });
 }
 
@@ -1353,7 +1354,7 @@ const Message = memo(function Message({ m, chatId, onResend, retryText, onRetryT
           {m.provider && <ProvMark id={m.provider} size={13} />}
           {m.usage?.ms ? <span>{f.dur(m.usage.ms)}</span> : null}
           {m.usage?.turns ? <span>{m.usage.turns === 1 ? t('chat.stepOne') : t('chat.steps', { n: m.usage.turns })}</span> : null}
-          {m.usage?.cost ? <span>{(m.usage.estimated || m.provider === 'antigravity' ? '~' : '') + f.usd(m.usage.cost)}</span> : null}
+          {m.usage?.cost ? <span>{(m.usage.estimated !== false && (m.usage.estimated || m.provider === 'antigravity' || m.provider === 'deepseek') ? '~' : '') + f.usd(m.usage.cost)}</span> : null}
           {m.meta?.fallbackFrom && <Badge kind="warn" title={'Failover de ' + provName(m.meta.fallbackFrom)}>failover</Badge>}
           {m.meta?.routedReason === 'light' && <Badge kind="ok">econômico</Badge>}
           {m.meta?.skills?.length > 0 && <Badge kind="muted">/{m.meta.skills[0]}</Badge>}
@@ -1433,6 +1434,8 @@ function ChatSettings({ chat, providers, bots, onChange, lockHint }) {
   if (!chat || !providers) return null;
   const prov = providers.providers.find((p) => p.id === chat.provider) || providers.providers[0];
   const agy = chat.provider === 'antigravity';
+  const ds = chat.provider === 'deepseek';
+  const currentModel = agy ? chat.agyModel : (ds ? (chat.dsModel || chat.model) : chat.model);
   const agyModel = agy && prov.models.find((m) => m.id === chat.agyModel);
   const efforts = agy ? (agyModel ? agyModel.efforts : []) : prov.efforts;
   return (
@@ -1441,8 +1444,8 @@ function ChatSettings({ chat, providers, bots, onChange, lockHint }) {
       <select value={chat.provider} onChange={(e) => onChange({ provider: e.target.value })} aria-label={t('chat.provider')}>
         {providers.providers.map((p) => <option key={p.id} value={p.id} disabled={!p.installed}>{p.name}{p.installed ? '' : ' (' + t('common.notInstalled') + ')'}</option>)}
       </select>
-      <select value={agy ? chat.agyModel : chat.model} onChange={(e) => onChange(agy ? { agyModel: e.target.value, agyEffort: '' } : { model: e.target.value })} aria-label={t('chat.model')}>
-        <option value="">{agy ? t('common.defaultModel') : t('chat.accountDefault', { m: (!chat.model && chat.effModel) || prov.defaultModel || '—' })}</option>
+      <select value={currentModel || ''} onChange={(e) => onChange(agy ? { agyModel: e.target.value, agyEffort: '' } : ds ? { model: e.target.value, dsModel: e.target.value } : { model: e.target.value })} aria-label={t('chat.model')}>
+        <option value="">{agy ? t('common.defaultModel') : t('chat.accountDefault', { m: (!currentModel && chat.effModel) || prov.defaultModel || '—' })}</option>
         {prov.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
       {efforts?.length > 0 && (
@@ -1528,11 +1531,12 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose }) {
   const now = Date.now();
   const prov = providers.providers.find((p) => p.id === chat.provider) || providers.providers[0];
   const agy = chat.provider === 'antigravity';
-  const currentModel = agy ? chat.agyModel : chat.model;
+  const ds = chat.provider === 'deepseek';
+  const currentModel = agy ? chat.agyModel : (ds ? (chat.dsModel || chat.model) : chat.model);
   const agyModel = agy && prov.models.find((m) => m.id === chat.agyModel);
   const efforts = agy ? (agyModel ? agyModel.efforts : []) : prov.efforts;
   const currentEffort = agy ? chat.agyEffort : chat.effort;
-  const rawDef = (!chat.model && chat.effModel) || prov.defaultModel || '';
+  const rawDef = (!currentModel && chat.effModel) || prov.defaultModel || '';
   const defModelObj = prov.models.find((m) => m.id === rawDef);
   const defaultLabel = capFirst(
     agy
@@ -1582,7 +1586,7 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose }) {
         <button
           type="button"
           className={'group-row press' + (!currentModel ? ' on' : '')}
-          onClick={() => { if (currentModel) { haptic('light'); onChange(agy ? { agyModel: '', agyEffort: '' } : { model: '' }); } }}
+          onClick={() => { if (currentModel) { haptic('light'); onChange(agy ? { agyModel: '', agyEffort: '' } : ds ? { model: '', dsModel: '' } : { model: '' }); } }}
         >
           <span className="grow"><b className="ellipsis">{defaultLabel}</b></span>
           {!currentModel && <Check size={17} />}
@@ -1590,7 +1594,7 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose }) {
         {prov.models.map((m) => {
           const active = currentModel === m.id;
           const mLimit = !provPickerLimit
-            ? getProviderLimitStatus(usage, { ...chat, provider: prov.id, ...(agy ? { agyModel: m.id } : { model: m.id }) }, providers, now)
+            ? getProviderLimitStatus(usage, { ...chat, provider: prov.id, ...(agy ? { agyModel: m.id } : ds ? { model: m.id, dsModel: m.id } : { model: m.id }) }, providers, now)
             : null;
           const mReset = mLimit?.resetsAt ? formatResetInfo(mLimit.resetsAt, now, lang) : null;
           return (
@@ -1598,7 +1602,7 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose }) {
               key={m.id}
               type="button"
               className={'group-row press' + (active ? ' on' : '') + (mLimit ? ' limited' : '')}
-              onClick={() => { if (!active) { haptic('light'); onChange(agy ? { agyModel: m.id, agyEffort: '' } : { model: m.id }); } }}
+              onClick={() => { if (!active) { haptic('light'); onChange(agy ? { agyModel: m.id, agyEffort: '' } : ds ? { model: m.id, dsModel: m.id } : { model: m.id }); } }}
             >
               <span className="grow">
                 <b className="ellipsis">{m.label}</b>
@@ -1659,7 +1663,8 @@ function modelLabel(chat, providers) {
   const prov = providers.providers.find((p) => p.id === chat.provider) || providers.providers[0];
   if (!prov) return null;
   const agy = chat.provider === 'antigravity';
-  const id = agy ? chat.agyModel : (chat.model || chat.effModel || prov.defaultModel);
+  const ds = chat.provider === 'deepseek';
+  const id = agy ? chat.agyModel : ((ds ? (chat.dsModel || chat.model) : chat.model) || chat.effModel || prov.defaultModel);
   const m = prov.models.find((x) => x.id === id);
   const name = m ? m.label : (id || provName(chat.provider));
   return { name, effort: (agy ? chat.agyEffort : (chat.effort || chat.effEffort)) || '' };
@@ -2265,7 +2270,7 @@ export default function Chat({ openMore, me }) {
   const change = async (b) => {
     if (lockHint && (b.reset || ('bot' in b && b.bot !== (info && info.bot)))) { toast(lockHint, 'err'); return; }
     const prev = chatInfo;
-    if (info && (b.bot || 'provider' in b || 'model' in b || 'effort' in b || 'agyModel' in b || 'agyEffort' in b)) {
+    if (info && (b.bot || 'provider' in b || 'model' in b || 'effort' in b || 'agyModel' in b || 'agyEffort' in b || 'dsModel' in b)) {
       setChatInfo({ ...info, ...b });
     }
     try { setChatInfo(await bridge.patchChat(current, b)); chats.reload(true); }
@@ -2711,7 +2716,7 @@ export default function Chat({ openMore, me }) {
           {info && (
             <div className="chat-foot muted small">
               {t('chat.foot', { runs: info.totals.runs, time: f.dur(info.totals.ms), cost: f.usd(info.totals.cost) })}
-              {(info.session || info.agySession) ? ' · ' + t('chat.session', { id: (info.provider === 'antigravity' ? info.agySession : info.session).slice(0, 8) }) : ''}
+              {(() => { const s = info.provider === 'antigravity' ? info.agySession : (info.provider === 'deepseek' ? (info.dsSession || info.session) : info.session); return s ? ' · ' + t('chat.session', { id: s.slice(0, 8) }) : ''; })()}
               {' '}<Badge kind={live ? 'warn' : 'ok'}>{live ? t('chat.busy') : t('chat.ready')}</Badge>
             </div>
           )}

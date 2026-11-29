@@ -85,7 +85,7 @@ function BotForm({ initial, defaultBot, providers, mcpNames, onClose, onSaved })
   const t = useT();
   const toast = useToast();
   const editing = Boolean(initial?.id);
-  const [f, setF] = useState({ name: '', emoji: '✨', avatar: '', color: COLORS[0], description: '', instructions: '', provider: '', model: '', effort: '', agyModel: '', agyEffort: '', memory: 'own', approvalMode: 'auto', allowRules: '', blockRules: '', policyEnforce: false, sandboxed: false, mcp: null, ...initial });
+  const [f, setF] = useState({ name: '', emoji: '✨', avatar: '', color: COLORS[0], description: '', instructions: '', provider: '', model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '', memory: 'own', approvalMode: 'auto', allowRules: '', blockRules: '', policyEnforce: false, sandboxed: false, mcp: null, ...initial });
   const [avatarHint, setAvatarHint] = useState('');
   const [autoGenAvatar, setAutoGenAvatar] = useState(!editing && !initial?.avatar);
   const [genBusy, setGenBusy] = useState(false);
@@ -121,15 +121,17 @@ function BotForm({ initial, defaultBot, providers, mcpNames, onClose, onSaved })
   const provs = providers?.providers || [];
   const effProvider = f.provider || (!initial?.isDefault && defaultBot?.provider) || providers?.defaultProvider || 'claude';
   const agy = effProvider === 'antigravity';
+  const ds = effProvider === 'deepseek';
   const prov = provs.find((p) => p.id === effProvider) || provs[0];
   const agyModel = agy && prov?.models.find((m) => m.id === f.agyModel);
+  const dsModelVal = f.dsModel || f.model;
   const efforts = agy ? (agyModel ? agyModel.efforts : []) : (prov?.efforts || []);
   const limited = Array.isArray(f.mcp);
   const toggleMcp = (n) => setF({ ...f, mcp: f.mcp.includes(n) ? f.mcp.filter((x) => x !== n) : [...f.mcp, n] });
   const submit = async (e) => {
     e.preventDefault();
     const body = { name: f.name.trim(), emoji: f.emoji, avatar: f.avatar || '', color: f.color, description: f.description, instructions: f.instructions,
-      provider: f.provider, model: agy ? '' : f.model, effort: agy ? '' : f.effort, agyModel: agy ? f.agyModel : '', agyEffort: agy ? f.agyEffort : '', memory: f.memory,
+      provider: f.provider, model: agy ? '' : (ds ? dsModelVal : f.model), effort: agy ? '' : f.effort, agyModel: agy ? f.agyModel : '', agyEffort: agy ? f.agyEffort : '', dsModel: ds ? dsModelVal : '', memory: f.memory,
       approvalMode: f.approvalMode || 'auto', allowRules: f.allowRules || '', blockRules: f.blockRules || '', policyEnforce: Boolean(f.policyEnforce), sandboxed: Boolean(f.sandboxed), mcp: f.mcp };
     const r = editing ? await run('save', () => bridge.patchBot(f.id, body), t('bots.saved')) : await run('save', () => bridge.addBot(body), t('bots.created'));
     if (r) {
@@ -186,13 +188,13 @@ function BotForm({ initial, defaultBot, providers, mcpNames, onClose, onSaved })
         </Field>
         <div className="form-grid">
           <Field label={t('chat.provider')}>
-            <select value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value, model: '', effort: '', agyModel: '', agyEffort: '' })}>
+            <select value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value, model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '' })}>
               <option value="">{t('bots.inherit')}</option>
               {provs.map((p) => <option key={p.id} value={p.id} disabled={!p.installed}>{p.name}</option>)}
             </select>
           </Field>
           <Field label={t('chat.model')}>
-            <select value={agy ? f.agyModel : f.model} onChange={(e) => setF(agy ? { ...f, agyModel: e.target.value, agyEffort: '' } : { ...f, model: e.target.value })}>
+            <select value={agy ? f.agyModel : (ds ? dsModelVal : f.model)} onChange={(e) => setF(agy ? { ...f, agyModel: e.target.value, agyEffort: '' } : ds ? { ...f, dsModel: e.target.value, model: e.target.value } : { ...f, model: e.target.value })}>
               <option value="">{t('bots.inherit')}</option>
               {(prov?.models || []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
@@ -433,7 +435,8 @@ export default function Bots() {
     const effP = b.provider || (!b.isDefault && defaultBot?.provider) || providers.data?.defaultProvider || 'claude';
     const p = (providers.data?.providers || []).find((x) => x.id === b.provider);
     const agyMode = effP === 'antigravity';
-    const model = agyMode ? b.agyModel : b.model;
+    const dsMode = effP === 'deepseek';
+    const model = agyMode ? b.agyModel : (dsMode ? (b.dsModel || b.model) : b.model);
     const effort = agyMode ? b.agyEffort : b.effort;
     return [p ? p.name : '', model, effort].filter(Boolean).join(' · ');
   };

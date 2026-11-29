@@ -51,6 +51,17 @@ const PROVIDERS = {
       installed: true,
       models: [],
     },
+    {
+      id: 'deepseek',
+      name: 'DeepSeek (Claude Code)',
+      installed: true,
+      defaultModel: 'deepseek-flash',
+      models: [
+        { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash' },
+        { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
+      ],
+      efforts: ['low', 'high', 'max'],
+    },
   ],
 };
 
@@ -372,6 +383,43 @@ describe('getProviderPickerLimit', () => {
     const res = getProviderPickerLimit(full, 'antigravity', PROVIDERS, NOW);
     assert.ok(res?.limited);
     assert.equal(res.resetsAt, IN_10_MIN);
+  });
+
+  it('handles DeepSeek balance availability for chat and picker limits', () => {
+    const okUsage = {
+      deepseekBalance: {
+        ok: true,
+        isAvailable: true,
+        currency: 'USD',
+        totalBalance: '2.00',
+        toppedUpBalance: '2.00',
+        grantedBalance: '0.00',
+        fetchedAt: new Date(NOW).toISOString(),
+      },
+    };
+    assert.equal(getProviderLimitStatus(okUsage, { provider: 'deepseek', dsModel: 'deepseek-flash' }, PROVIDERS, NOW), null);
+    assert.equal(getProviderPickerLimit(okUsage, 'deepseek', PROVIDERS, NOW), null);
+
+    const emptyUsage = {
+      deepseekBalance: {
+        ok: true,
+        isAvailable: false,
+        currency: 'USD',
+        totalBalance: '0.00',
+        toppedUpBalance: '0.00',
+        grantedBalance: '0.00',
+        fetchedAt: new Date(NOW).toISOString(),
+      },
+    };
+    const chatRes = getProviderLimitStatus(emptyUsage, { provider: 'deepseek', dsModel: 'deepseek-v4-pro' }, PROVIDERS, NOW);
+    assert.ok(chatRes?.limited);
+    assert.equal(chatRes.provider, 'deepseek');
+    assert.equal(chatRes.kind, 'balance');
+    assert.equal(chatRes.providerName, 'DeepSeek (Claude Code)');
+
+    const pickerRes = getProviderPickerLimit(emptyUsage, 'deepseek', PROVIDERS, NOW);
+    assert.ok(pickerRes?.limited);
+    assert.equal(pickerRes.kind, 'balance');
   });
 });
 

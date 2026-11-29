@@ -72,6 +72,7 @@ function detectFamily(text) {
   if (!s) return null;
   if (s.includes('claude') || s.includes('opus') || s.includes('sonnet') || s.includes('haiku')) return 'claude';
   if (s.includes('gemini')) return 'gemini';
+  if (s.includes('deepseek')) return 'deepseek';
   if (s.includes('gpt')) return 'gpt';
   return null;
 }
@@ -293,6 +294,23 @@ function evalGenericProvider(providerId, usage, chat, prov, providerName, now) {
   return null;
 }
 
+function evalDeepseekLimit(usage, providerName) {
+  const bal = usage?.deepseekBalance;
+  if (!bal || typeof bal !== 'object' || bal.ok !== true) return null;
+  if (bal.isAvailable !== false) return null;
+  return {
+    limited: true,
+    provider: 'deepseek',
+    providerName,
+    kind: 'balance',
+    groupLabel: null,
+    percent: 100,
+    resetsAt: null,
+    remainingMs: null,
+    stale: Boolean(bal.stale),
+  };
+}
+
 /**
  * Evaluates whether the currently selected provider/model for `chat` is at 100% limit
  * with a non-expired window. Returns `null` if sending is allowed.
@@ -317,6 +335,13 @@ export function getProviderLimitStatus(usage, chat, providersData, now = Date.no
     return evalGroupsLimit('antigravity', usage.antigravity, candidates, providerName, now);
   }
 
+  if (provider === 'deepseek') {
+    const balLimit = evalDeepseekLimit(usage, providerName);
+    if (balLimit) return balLimit;
+    const dsChat = chat?.dsModel && !chat?.model ? { ...chat, model: chat.dsModel } : chat;
+    return evalGenericProvider('deepseek', usage, dsChat, prov, providerName, now);
+  }
+
   return evalGenericProvider(provider, usage, chat, prov, providerName, now);
 }
 
@@ -324,6 +349,7 @@ export function getProviderLimitStatus(usage, chat, providersData, now = Date.no
  * Provider-level limit helper for ModelPickerSheet rows.
  * - Claude: checks `session` and `weekly` (respecting active extra credit)
  * - Antigravity: checks if ALL groups are at 100% and non-expired
+ * - DeepSeek: checks if prepaid balance is unavailable
  * - Other providers: checks generic provider limit
  */
 export function getProviderPickerLimit(usage, providerId, providersData, now = Date.now()) {
@@ -337,6 +363,11 @@ export function getProviderPickerLimit(usage, providerId, providersData, now = D
 
   if (providerId === 'antigravity') {
     return evalGroupsLimit('antigravity', usage.antigravity, [], providerName, now, { allOnly: true });
+  }
+
+  if (providerId === 'deepseek') {
+    const balLimit = evalDeepseekLimit(usage, providerName);
+    if (balLimit) return balLimit;
   }
 
   return evalGenericProvider(providerId, usage, { provider: providerId }, prov, providerName, now);

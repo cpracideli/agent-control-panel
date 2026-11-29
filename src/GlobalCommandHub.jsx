@@ -20,7 +20,7 @@ const PALETTE_PAGES = [
   { id: 'memory', icon: Brain, kw: 'memoria fatos sessoes grafo obsidian ai-memory' },
   { id: 'status', icon: Activity, kw: 'saude estado status servicos semaforo' },
   { id: 'usage', icon: BarChart3, kw: 'consumo uso tokens custo gasto' },
-  { id: 'providers', icon: Sparkles, kw: 'providers modelos canais claude antigravity' },
+  { id: 'providers', icon: Sparkles, kw: 'providers modelos canais claude antigravity deepseek' },
   { id: 'mcp', icon: Plug, kw: 'mcp integracoes servidores ferramentas' },
   { id: 'envs', icon: KeyRound, kw: 'cofre variaveis segredos senhas env' },
   { id: 'logs', icon: ScrollText, kw: 'logs servidor erros debug' },
