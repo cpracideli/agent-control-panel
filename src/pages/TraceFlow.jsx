@@ -29,7 +29,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { bridge } from '../api.js';
-import { ProvIcon } from '../ProvIcon.jsx';
+import { ProvIcon, hasProvIcon } from '../ProvIcon.jsx';
 import { provName } from '../prov.js';
 import { useIsMobile, useScreen } from '../native.jsx';
 import { Badge, Btn, ErrorBox, IconButton, Sheet, useConfirm, useToast } from '../ui.jsx';
@@ -97,6 +97,64 @@ function spanNodeColor(span, botMap) {
     return bc || 'var(--accent)';
   }
   return spanKindMeta(span?.kind).color;
+}
+
+// Emoji (incl. ZWJ sequences / variation selectors) removed from bot names: the avatar replaces it.
+const EMOJI_RE = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\u200d|\ufe0f|\u20e3)+/gu;
+function stripEmoji(str) {
+  return String(str || '').replace(EMOJI_RE, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+// Graph-node presentation for run/delegation spans: plain name (no emoji), the bot whose
+// avatar is drawn, and whether the "(Provider)" suffix was swapped for the provider icon.
+function graphNodeTitle(span, title) {
+  let t = String(title || '');
+  let prov = '';
+  if (span.kind === 'run' && span.provider && hasProvIcon(span.provider)) {
+    const m = t.match(/^(.*\S)\s*\(([^()]+)\)\s*$/);
+    if (m) { t = m[1]; prov = span.provider; }
+  }
+  return { text: stripEmoji(t) || t, prov };
+}
+
+// Rough text width for SVG layout (no DOM measuring during render).
+let measureCtx = null;
+function textWidth(str, font) {
+  try {
+    if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+    measureCtx.font = font;
+    return measureCtx.measureText(str).width;
+  } catch { return String(str).length * 7; }
+}
+
+function SvgBotAvatar({ bot, x, y, size, clipId }) {
+  const [err, setErr] = useState(false);
+  const c = bot?.color || '#8e8e93';
+  const r = size / 2;
+  return (
+    <g transform={`translate(${x} ${y})`} aria-hidden="true">
+      <defs><clipPath id={clipId}><circle cx={r} cy={r} r={r} /></clipPath></defs>
+      <circle cx={r} cy={r} r={r} fill={c + '33'} stroke={c + '66'} strokeWidth={0.75} />
+      {bot?.avatar && !err ? (
+        <image href={bot.avatar} width={size} height={size} clipPath={`url(#${clipId})`} preserveAspectRatio="xMidYMid slice" onError={() => setErr(true)} />
+      ) : (
+        <text x={r} y={r} textAnchor="middle" dominantBaseline="central" fontSize={size * 0.6}>{bot?.emoji || '🤖'}</text>
+      )}
+    </g>
+  );
+}
+
+function WfName({ span, title, botMap }) {
+  if (span.kind === 'tool') return <span className="tr-wf-name ellipsis mono" title={title}>{title}</span>;
+  const bot = span.bot ? botMap.get(span.bot) : null;
+  const g = graphNodeTitle(span, title);
+  return (
+    <span className="tr-wf-name tr-wf-name-rich ellipsis" title={title}>
+      {bot && <BotAvatar bot={bot} size={16} />}
+      <span className="ellipsis">{g.text}</span>
+      {g.prov && <ProvIcon id={g.prov} size={13} />}
+    </span>
+  );
 }
 
 function trunc(str, max) {
@@ -360,8 +418,21 @@ function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan
                   <>
                     <text x={13} y={17} className="tr-svg-kind">{isErr ? `⚠ ${kindTag}` : kindTag}</text>
                     <text x={n.w - 10} y={17} textAnchor="end" className={'tr-svg-dur' + (isRun ? ' live' : '')}>{dur}</text>
-                    <text x={13} y={35} className="tr-svg-title">{trunc(title, 22)}</text>
-                    {subtitle && <text x={13} y={49} className="tr-svg-sub">{trunc(subtitle, 27)}</text>}
+                    {(() => {
+                      const avBot = sp.bot ? botMap.get(sp.bot) : null;
+                      const g = graphNodeTitle(sp, title);
+                      const tx = avBot ? 33 : 13;
+                      const shown = trunc(g.text, avBot ? (g.prov ? 17 : 19) : 22);
+                      const provX = tx + textWidth(shown, '600 12.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif') + 5;
+                      return (
+                        <>
+                          {avBot && <SvgBotAvatar bot={avBot} x={12} y={22} size={16} clipId={clipId + '-av'} />}
+                          <text x={tx} y={35} className="tr-svg-title">{shown}</text>
+                          {g.prov && <g transform={`translate(${Math.min(provX, n.w - 22)} 24)`}>{g.prov === 'antigravity' ? <image href="/prov-icons/antigravity.svg" width={13} height={13} /> : <ProvIcon id={g.prov} size={13} />}</g>}
+                        </>
+                      );
+                    })()}
+                    {subtitle && <text x={13} y={49} className="tr-svg-sub">{trunc(stripEmoji(subtitle), 27)}</text>}
                   </>
                 )}
               </g>
@@ -469,7 +540,7 @@ function TraceWaterfall({ detail, spans, botMap, selectedSpanId, onSelectSpan, n
                     </button>
                   ) : <span className="tr-chev-spacer" aria-hidden />}
                   <span className="tr-wf-ic" style={{ color: nodeColor }}><KindIcon kind={span.kind} status={span.status} size={13} /></span>
-                  <span className={'tr-wf-name ellipsis' + (span.kind === 'tool' ? ' mono' : '')}>{title}</span>
+                  <WfName span={span} title={title} botMap={botMap} />
                   {isCol && <span className="tr-col-cnt">+{childCount}</span>}
                   <span className={'tr-wf-mdur mono' + (bottleneck ? ' slow' : '') + (isErr ? ' err' : '')}>{durLabel}</span>
                 </div>
@@ -513,7 +584,7 @@ function TraceWaterfall({ detail, spans, botMap, selectedSpanId, onSelectSpan, n
                   </button>
                 ) : <span className="tr-chev-spacer" aria-hidden />}
                 <span className="tr-wf-ic" style={{ color: nodeColor }}><KindIcon kind={span.kind} status={span.status} size={13} /></span>
-                <span className={'tr-wf-name ellipsis' + (span.kind === 'tool' ? ' mono' : '')} title={title}>{title}</span>
+                <WfName span={span} title={title} botMap={botMap} />
                 {isCol && <span className="tr-col-cnt">+{childCount}</span>}
               </div>
 

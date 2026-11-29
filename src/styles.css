@@ -3342,3 +3342,5 @@ html.in-call .dock, html.in-call .composer-dock { visibility: hidden; }
   .tr-wf-bar.live::after,
   .tr-wf-mbar.live { animation: none !important; }
 }
+.tr-wf-name-rich { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.tr-wf-name-rich .bot-avatar, .tr-wf-name-rich .prov-ic { flex: none; }
