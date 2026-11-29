@@ -2715,13 +2715,23 @@ export default function Chat({ openMore, me }) {
                 )}
                 {info && (() => {
                   const rt = settingsL.data?.routing;
-                  const globalOn = !rt || Boolean(rt.autoTier || rt.autoProvider);
+                  // Precedência: conversa (locks) > bot (autoTier/autoProvider 'on'|'off') > global (settings.routing)
+                  const eff = (botVal, globalVal) => botVal === 'on' ? true : botVal === 'off' ? false : (!rt || Boolean(globalVal));
+                  const bTier = activeBot?.autoTier || '', bProv = activeBot?.autoProvider || '';
+                  const tierOn = eff(bTier, rt?.autoTier), provOn = eff(bProv, rt?.autoProvider);
+                  const globalOn = tierOn || provOn;
+                  const botForcedOn = (bTier === 'on' || bProv === 'on') && rt && !(rt.autoTier || rt.autoProvider);
+                  const botFixed = bTier === 'off' && bProv === 'off';
+                  const botName = activeBot?.name || 'bot';
                   const locked = Boolean(info.autoLock || info.tierLock || info.providerLock);
                   const partial = locked && !(info.tierLock && info.providerLock) && !info.autoLock;
                   const tip = locked
                     ? (partial ? (info.tierLock ? 'Modelo fixo' : 'Provedor fixo') + ' nesta conversa' : 'Modelo e provedor fixos nesta conversa') + ' · toque para liberar o /auto'
-                    : globalOn ? 'Roteamento automático ativo nesta conversa · toque para fixar modelo e provedor'
-                      : '/auto está desligado nas Configurações · a trava só vale quando ele for ligado';
+                    : globalOn
+                      ? (botForcedOn ? `/auto ativo pelo bot ${botName} (global desligado)` : 'Roteamento automático ativo nesta conversa')
+                        + (!tierOn ? ` · modelo fixo ${bTier === 'off' ? 'no bot' : 'nas Configurações'}` : !provOn ? ` · provedor fixo ${bProv === 'off' ? 'no bot' : 'nas Configurações'}` : '') + ' · toque para fixar modelo e provedor'
+                      : botFixed ? `O bot ${botName} está com modelo e provedor fixos · a trava da conversa só vale se o bot herdar ou ligar o /auto`
+                        : '/auto está desligado nas Configurações · a trava só vale quando ele for ligado';
                   return (
                     <button type="button" className={'auto-pill press' + (locked ? ' locked' : globalOn ? ' on' : ' muted')}
                       onClick={toggleAutoLock} disabled={autoBusy} aria-pressed={!locked} aria-label={tip} title={tip}>

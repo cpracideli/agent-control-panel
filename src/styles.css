@@ -3368,3 +3368,9 @@ html.in-call .dock, html.in-call .composer-dock { visibility: hidden; }
 .auto-bar.warn i { background: var(--warn, #ff9f0a); }
 .auto-bar.err i { background: var(--err); }
 .auto-bar.muted i { background: var(--muted); }
+/* /auto por bot (BotForm + chips) */
+.bot-auto { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--sunken); }
+.bot-auto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 16px; }
+.bot-auto-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.bot-auto-row .seg { align-self: flex-start; max-width: 100%; }
+.chip.auto-chip { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }

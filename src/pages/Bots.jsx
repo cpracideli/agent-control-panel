@@ -6,6 +6,15 @@ import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, useAction, useCon
 import { AddButton, DetailSheet, Disclosure, HeaderActions, ListGroup, ListRow, openContextMenu, useIsMobile } from '../native.jsx';
 
 const COLORS = ['#0a84ff', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#64d2ff', '#ffd60a', '#8e8e93'];
+const AUTO_OPTS = [['', 'Herdar'], ['on', 'Ligado'], ['off', 'Desligado']];
+// Chip discreto quando o bot sobrescreve o /auto global (nada quando ambos herdam).
+export function botAutoChip(b) {
+  const tr = b?.autoTier || '', pr = b?.autoProvider || '';
+  if (!tr && !pr) return null;
+  if (tr === pr) return tr === 'on' ? 'Auto: ligado' : 'Auto: fixo';
+  const part = (v, name) => v === 'on' ? name + ' auto' : v === 'off' ? name + ' fixo' : null;
+  return [part(tr, 'Modelo'), part(pr, 'Provedor')].filter(Boolean).join(' · ');
+}
 const EMOJIS = ['🤖', '🔎', '📊', '✍️', '💼', '🧑‍💻', '📅', '💰', '🏠', '❤️', '🎯', '✨'];
 
 export function BotAvatar({ bot, size = 40, className = '' }) {
@@ -85,7 +94,7 @@ function BotForm({ initial, defaultBot, providers, mcpNames, onClose, onSaved })
   const t = useT();
   const toast = useToast();
   const editing = Boolean(initial?.id);
-  const [f, setF] = useState({ name: '', emoji: '✨', avatar: '', color: COLORS[0], description: '', instructions: '', provider: '', model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '', memory: 'own', approvalMode: 'auto', allowRules: '', blockRules: '', policyEnforce: false, sandboxed: false, mcp: null, ...initial });
+  const [f, setF] = useState({ name: '', emoji: '✨', avatar: '', color: COLORS[0], description: '', instructions: '', provider: '', model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '', memory: 'own', approvalMode: 'auto', allowRules: '', blockRules: '', policyEnforce: false, sandboxed: false, mcp: null, ...initial, autoTier: initial?.autoTier || '', autoProvider: initial?.autoProvider || '' });
   const [avatarHint, setAvatarHint] = useState('');
   const [autoGenAvatar, setAutoGenAvatar] = useState(!editing && !initial?.avatar);
   const [genBusy, setGenBusy] = useState(false);
@@ -132,7 +141,7 @@ function BotForm({ initial, defaultBot, providers, mcpNames, onClose, onSaved })
     e.preventDefault();
     const body = { name: f.name.trim(), emoji: f.emoji, avatar: f.avatar || '', color: f.color, description: f.description, instructions: f.instructions,
       provider: f.provider, model: agy ? '' : (ds ? dsModelVal : f.model), effort: agy ? '' : f.effort, agyModel: agy ? f.agyModel : '', agyEffort: agy ? f.agyEffort : '', dsModel: ds ? dsModelVal : '', memory: f.memory,
-      approvalMode: f.approvalMode || 'auto', allowRules: f.allowRules || '', blockRules: f.blockRules || '', policyEnforce: Boolean(f.policyEnforce), sandboxed: Boolean(f.sandboxed), mcp: f.mcp };
+      approvalMode: f.approvalMode || 'auto', allowRules: f.allowRules || '', blockRules: f.blockRules || '', policyEnforce: Boolean(f.policyEnforce), sandboxed: Boolean(f.sandboxed), mcp: f.mcp, autoTier: f.autoTier || '', autoProvider: f.autoProvider || '' };
     const r = editing ? await run('save', () => bridge.patchBot(f.id, body), t('bots.saved')) : await run('save', () => bridge.addBot(body), t('bots.created'));
     if (r) {
       if (!editing && !f.avatar && autoGenAvatar && r.id) {
@@ -219,6 +228,22 @@ function BotForm({ initial, defaultBot, providers, mcpNames, onClose, onSaved })
               <option value="never">{t('bots.appNever')}</option>
             </select>
           </Field>
+        </div>
+        <div className="bot-auto">
+          <b className="with-ic"><Wand2 size={14} /> Roteamento Automático (/auto)</b>
+          <span className="muted small">Herdar segue as Configurações. Ligado/Desligado vale só para este bot; a trava da conversa tem prioridade.</span>
+          <div className="bot-auto-grid">
+            {[['autoTier', 'Modelo automático'], ['autoProvider', 'Provedor automático']].map(([k, label]) => (
+              <div key={k} className="bot-auto-row">
+                <span className="small">{label}</span>
+                <div className="seg" role="radiogroup" aria-label={label}>
+                  {AUTO_OPTS.map(([v, l]) => (
+                    <button type="button" key={v || 'inherit'} role="radio" aria-checked={(f[k] || '') === v} className={(f[k] || '') === v ? 'on' : ''} onClick={() => setF({ ...f, [k]: v })}>{l}</button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
         <Disclosure className="trigger-box" summary={<b className="with-ic"><ShieldCheck size={14} /> {t('bots.rulesTitle')}</b>}>
           <div className="stack" style={{ marginTop: 10 }}>
@@ -461,6 +486,7 @@ export default function Bots() {
     b.memory === 'own' ? t('bots.memOwnShort', { n: b.memorySize }) : t('bots.memSharedShort'),
     b.approvalMode && b.approvalMode !== 'auto' ? t('bots.app.' + b.approvalMode) : null,
     Array.isArray(b.mcp) ? t('bots.mcpCount', { n: b.mcp.length }) : null,
+    botAutoChip(b),
     b.instructions ? t('bots.hasInstructions') : null,
     t('bots.stats', { c: b.chats, r: b.routines }),
   ].filter(Boolean);
@@ -489,7 +515,7 @@ export default function Bots() {
         <ListGroup>
           {(bots.data || []).map((b) => (
             <ListRow key={b.id} leading={<BotAvatar bot={b} size={40} />} title={b.name}
-              badges={<>{b.isDefault && <Badge>{t('bots.default')}</Badge>}{b.avatarGenerating && <Badge kind="warn">{t('bots.avatarGenerating')}</Badge>}</>}
+              badges={<>{b.isDefault && <Badge>{t('bots.default')}</Badge>}{b.avatarGenerating && <Badge kind="warn">{t('bots.avatarGenerating')}</Badge>}{botAutoChip(b) && <Badge>{botAutoChip(b)}</Badge>}</>}
               subtitle={b.description || t('bots.noDescription')}
               onOpen={() => setDetail(b.id)}
               onLongPress={(rect) => openContextMenu({ rect, title: b.name, items: [
@@ -552,6 +578,7 @@ export default function Bots() {
                 <span className="chip">{b.memory === 'own' ? t('bots.memOwnShort', { n: b.memorySize }) : t('bots.memSharedShort')}</span>
                 {b.approvalMode && b.approvalMode !== 'auto' && <span className="chip">{t('bots.app.' + b.approvalMode)}</span>}
                 {Array.isArray(b.mcp) && <span className="chip">{t('bots.mcpCount', { n: b.mcp.length })}</span>}
+                {botAutoChip(b) && <span className="chip auto-chip" title="Override do /auto neste bot">{botAutoChip(b)}</span>}
                 {b.instructions ? <span className="chip">{t('bots.hasInstructions')}</span> : null}
                 <span className="chip">{t('bots.stats', { c: b.chats, r: b.routines })}</span>
               </div>
