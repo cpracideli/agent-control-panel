@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, BarChart3, Bot, Brain, CalendarClock, Check, CheckSquare, Clock, FileCode2, FolderArchive, Gauge, GitBranch, Inbox, KeyRound, LayoutDashboard, Mail, MessageSquare, Monitor, Pencil, PhoneCall, Plug, Plus, ScrollText, Search, Send, Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import { Activity, BarChart3, Bot, Brain, CalendarClock, Check, CheckSquare, Clock, FileCode2, FolderArchive, Gauge, GitBranch, GitFork, Inbox, KeyRound, LayoutDashboard, Mail, MessageSquare, Monitor, Pencil, PhoneCall, Plug, Plus, ScrollText, Search, Send, Sparkles, Trash2, Wand2, X } from 'lucide-react';
 import { bridge } from './api.js';
 import { useI18n } from './i18n.jsx';
 import { Badge, Btn, ErrorBox, Field, IconButton, Modal, useAction, useFmt, useLoad, useToast } from './ui.jsx';
 
 const PALETTE_PAGES = [
-  { id: 'command', icon: LayoutDashboard, kw: 'inicio home centro bots resumo dashboard' },
+  { id: 'command', icon: LayoutDashboard, kw: 'inicio home centro bots resumo dashboard fluxo ao vivo traces grafo waterfall spans' },
   { id: 'chat', icon: MessageSquare, kw: 'chat conversa mensagem whatsapp' },
   { id: 'calls', icon: PhoneCall, kw: 'ligacoes chamadas telefone whatsapp voz discador wacalls' },
   { id: 'board', icon: CheckSquare, kw: 'board tarefas kanban tickets pendencias' },
@@ -29,6 +29,7 @@ const PALETTE_PAGES = [
 
 const QUICK_ACTIONS = [
   { id: 'new-chat', label: 'Nova conversa', sub: 'Abrir o chat e iniciar uma sessão', icon: MessageSquare, page: 'chat', event: 'acp:new-chat' },
+  { id: 'live-flow', label: 'Fluxo ao Vivo (Traces)', sub: 'Grafo de execução, delegações, tools e waterfall', icon: GitFork, page: 'command', hash: '#/command/flow' },
   { id: 'new-ticket', label: 'Nova tarefa', sub: 'Criar card no Board de tarefas', icon: CheckSquare, page: 'board', event: 'acp:new-ticket' },
   { id: 'new-schedule', label: 'Nova rotina', sub: 'Agendar tarefa automática ou webhook', icon: CalendarClock, page: 'schedules', event: 'acp:new-schedule' },
 ];
@@ -122,6 +123,11 @@ export function GlobalSearchModal({ onClose, go }) {
   };
 
   const runQuickAction = (act) => {
+    if (act.hash) {
+      window.location.hash = act.hash;
+      onClose();
+      return;
+    }
     go(act.page);
     if (act.event) setTimeout(() => window.dispatchEvent(new CustomEvent(act.event)), 80);
     onClose();

@@ -57,11 +57,19 @@ const PAGES = [
   { id: 'overview', group: 'system', icon: Gauge, el: Overview },
 ];
 
-// Links gerados pela ponte usam #/pages[/ID] (nome público da aba), mas o id interno é 'dashboards'.
-const PAGE_ALIASES = { pages: 'dashboards' };
+// Links gerados pela ponte usam #/pages[/ID] (nome público da aba) e #/traces[/ID] (sub-aba Fluxo ao Vivo em Command).
+const PAGE_ALIASES = { pages: 'dashboards', traces: 'command' };
+const rewriteAliasHash = (raw = '') => {
+  const m = /^#\/?([^/?#]+)(.*)$/.exec(raw || '');
+  if (!m) return raw;
+  if (m[1] === 'pages') return '#/dashboards' + m[2];
+  if (m[1] === 'traces') return '#/command/flow' + m[2];
+  return raw;
+};
 const normalizeHash = () => {
-  const m = /^#\/?([^/?#]+)(.*)$/.exec(window.location.hash || '');
-  if (m && PAGE_ALIASES[m[1]]) window.history.replaceState(window.history.state, '', '#/' + PAGE_ALIASES[m[1]] + m[2]);
+  const cur = window.location.hash || '';
+  const next = rewriteAliasHash(cur);
+  if (next && next !== cur) window.history.replaceState(window.history.state, '', next);
 };
 normalizeHash();
 
@@ -571,7 +579,7 @@ export default function App() {
         return;
       }
       const targetPage = pageFromHash(hash);
-      const nextHash = (hash && hash.replace(/^#\/pages(?=$|[/?#])/, '#/dashboards')) || hashOf(targetPage);
+      const nextHash = (hash && rewriteAliasHash(hash)) || hashOf(targetPage);
       if (window.location.hash !== nextHash) window.history.replaceState(null, '', nextHash);
       stackNavRef.current.go(targetPage);
     };

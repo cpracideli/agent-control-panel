@@ -233,6 +233,18 @@ export const bridge = {
   resumeWorkflowRun: (runId, fromStep) => post('/bridge/workflows/runs/' + encodeURIComponent(runId) + '/resume', fromStep !== undefined ? { fromStep } : {}),
   morningBriefingPreset: (b) => post('/bridge/workflows/preset/morning-briefing', b || {}),
   correctFeedback: (b) => post('/bridge/feedback/correct', b),
+  // Live execution traces (Ticket #659096) — GETs skip localCache for fresh live data.
+  traces: (params = {}) => {
+    const clean = {};
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v !== undefined && v !== null && v !== '') clean[k] = String(v);
+    }
+    const q = new URLSearchParams(clean).toString();
+    return api('GET', '/bridge/traces' + (q ? '?' + q : ''), undefined, {});
+  },
+  trace: (id) => api('GET', '/bridge/traces/' + encodeURIComponent(id), undefined, {}),
+  clearTraces: () => del('/bridge/traces'),
+  tracesEventsUrl: () => '/api/bridge/traces/events',
 };
 
 export const voiceWsUrl = bridge.voiceWsUrl;

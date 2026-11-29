@@ -1,0 +1,473 @@
+// Pure helpers for live execution traces: SSE merging, hierarchical tree, deterministic
+// left-to-right SVG graph layout, waterfall timing/bottlenecks, and formatting.
+
+export const SYS_PROMPT_RE = /^(Você está conversando com o usuário|IMPORTANTE:\s*agora você atende um PEDIDO DE OUTRO BOT|\[Pedido do bot |\[Contexto recuperado automaticamente|\[Conversa em grupo:)/i;
+
+export const MAX_TRACES = 100;
+
+export const SPAN_KIND_META = {
+  run: { label: 'Bot', rootLabel: 'Raiz', color: 'var(--bot, var(--accent))', compact: false, dashed: false },
+  delegation: { label: 'Delegação', color: 'var(--purple)', compact: false, dashed: true },
+  task: { label: 'Task', color: 'var(--teal)', compact: false, dashed: false },
+  council: { label: 'Conselho', color: 'var(--indigo)', compact: false, dashed: false },
+  council_opinion: { label: 'Opinião', color: 'var(--indigo)', compact: false, dashed: false },
+  council_synth: { label: 'Síntese', color: 'var(--indigo)', compact: false, dashed: false },
+  failover: { label: 'Failover', color: 'var(--warn)', compact: false, dashed: true },
+  tool: { label: 'Tool', color: 'var(--gray)', compact: true, dashed: false },
+};
+
+export const STATUS_LABEL = {
+  running: 'Rodando',
+  done: 'Concluído',
+  error: 'Erro',
+  stopped: 'Interrompido',
+};
+
+export const SOURCE_LABEL = {
+  web: 'Web',
+  whatsapp: 'WhatsApp',
+  telegram: 'Telegram',
+  slack: 'Slack',
+  schedule: 'Rotina',
+  task: 'Task',
+  council: 'Conselho',
+  workflow: 'Workflow',
+  ticket: 'Board',
+  call: 'Ligação',
+  deleg: 'Delegação',
+};
+
+export function spanKindMeta(kind) {
+  return SPAN_KIND_META[kind] || SPAN_KIND_META.run;
+}
+
+export function cleanPrompt(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s || SYS_PROMPT_RE.test(s)) return '';
+  return s;
+}
+
+export function traceTitle(trace) {
+  if (!trace) return '';
+  const prompt = cleanPrompt(trace.prompt);
+  if (prompt) return prompt;
+  const chatTitle = String(trace.chatTitle || '').trim();
+  if (chatTitle) return chatTitle;
+  const botName = String(trace.botName || trace.bot || '').trim();
+  return botName ? `Execução · ${botName}` : 'Execução';
+}
+
+export function formatDur(ms) {
+  const n = Math.max(0, Number(ms) || 0);
+  if (n < 1000) return `${Math.round(n)} ms`;
+  if (n < 10000) return `${(Math.round(n / 100) / 10).toFixed(1)} s`;
+  if (n < 60000) return `${Math.round(n / 1000)} s`;
+  const m = Math.floor(n / 60000);
+  const s = Math.round((n % 60000) / 1000);
+  return s ? `${m}m ${s}s` : `${m}m`;
+}
+
+export function formatCost(cost) {
+  const n = Number(cost) || 0;
+  if (n <= 0) return '';
+  return '$' + (n >= 1 ? n.toFixed(2) : n.toFixed(4));
+}
+
+export function formatCountShort(n) {
+  const v = Number(n) || 0;
+  if (v >= 1_000_000) return (v / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (v >= 1_000) return (v / 1_000).toFixed(1).replace(/\.0$/, '') + 'k';
+  return String(Math.round(v));
+}
+
+export function formatTokens(usage) {
+  if (!usage || typeof usage !== 'object') return '';
+  const inp = Number(usage.in) || 0;
+  const out = Number(usage.out) || 0;
+  const cache = Number(usage.cacheRead) || 0;
+  if (!inp && !out && !cache) return '';
+  const parts = [`${formatCountShort(inp)} in`, `${formatCountShort(out)} out`];
+  if (cache > 0) parts.push(`${formatCountShort(cache)} cache`);
+  if (usage.estimated) parts.push('est.');
+  return parts.join(' · ');
+}
+
+export function formatClockTime(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+export function formatRelTime(ts, now = Date.now()) {
+  if (!ts) return '';
+  const s = Math.max(0, Math.round((now - Number(ts)) / 1000));
+  if (s < 5) return 'agora';
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
+}
+
+export function splitFilePath(fullPath) {
+  const p = String(fullPath || '').trim();
+  if (!p) return { base: '', dir: '' };
+  const normalized = p.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  if (idx < 0) return { base: normalized, dir: '' };
+  return { base: normalized.slice(idx + 1) || normalized, dir: normalized.slice(0, idx) };
+}
+
+export function spanDuration(span, now = Date.now()) {
+  if (!span) return 0;
+  if (span.status === 'running' && span.startedAt) {
+    return Math.max(0, now - span.startedAt);
+  }
+  if (Number.isFinite(span.ms) && span.ms > 0) return span.ms;
+  if (span.startedAt && span.endedAt) return Math.max(0, span.endedAt - span.startedAt);
+  return 0;
+}
+
+export function traceDuration(trace, spans = null, now = Date.now()) {
+  if (!trace) return 0;
+  if (trace.status === 'running' && trace.startedAt) {
+    return Math.max(0, now - trace.startedAt);
+  }
+  let dur = Number(trace.ms) || 0;
+  if (!dur && trace.startedAt && trace.endedAt) {
+    dur = Math.max(0, trace.endedAt - trace.startedAt);
+  }
+  if (Array.isArray(spans) && spans.length && trace.startedAt) {
+    let maxEnd = trace.startedAt + dur;
+    for (const sp of spans) {
+      const end = sp.status === 'running' ? now : (sp.endedAt || ((sp.startedAt || 0) + (sp.ms || 0)));
+      if (end > maxEnd) maxEnd = end;
+    }
+    dur = Math.max(dur, maxEnd - trace.startedAt);
+  }
+  return dur;
+}
+
+export function isBottleneck(span, traceTotalMs, isRoot, now = Date.now()) {
+  if (!span || isRoot || traceTotalMs < 200) return false;
+  const dur = spanDuration(span, now);
+  return dur >= traceTotalMs * 0.4;
+}
+
+export function sortTraces(list) {
+  return [...list].sort((a, b) => {
+    const aRun = a.status === 'running' ? 1 : 0;
+    const bRun = b.status === 'running' ? 1 : 0;
+    if (aRun !== bRun) return bRun - aRun;
+    return (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0);
+  });
+}
+
+export function upsertTraceSummary(list, trace) {
+  if (!trace || !trace.id) return list;
+  const idx = list.findIndex((t) => t.id === trace.id);
+  const next = idx >= 0
+    ? list.map((t, i) => (i === idx ? { ...t, ...trace } : t))
+    : [trace, ...list];
+  const sorted = sortTraces(next);
+  if (sorted.length <= MAX_TRACES) return sorted;
+  // Preserve all running traces when trimming oldest finished traces
+  const running = sorted.filter((t) => t.status === 'running');
+  const finished = sorted.filter((t) => t.status !== 'running');
+  return [...running, ...finished.slice(0, Math.max(0, MAX_TRACES - running.length))];
+}
+
+export function mergeTraceList(current, incoming) {
+  if (!Array.isArray(incoming)) return current;
+  const map = new Map();
+  for (const t of current || []) if (t?.id) map.set(t.id, t);
+  for (const t of incoming) if (t?.id) map.set(t.id, { ...(map.get(t.id) || {}), ...t });
+  return sortTraces([...map.values()]).slice(0, MAX_TRACES);
+}
+
+export function patchTraceSummary(list, traceId, patch) {
+  if (!traceId || !patch) return list;
+  let changed = false;
+  const next = list.map((t) => {
+    if (t.id !== traceId) return t;
+    changed = true;
+    return { ...t, ...patch };
+  });
+  return changed ? next : list;
+}
+
+export function deriveEdges(spans) {
+  if (!Array.isArray(spans) || !spans.length) return [];
+  const byId = new Set(spans.map((s) => s.id));
+  const out = [];
+  for (const sp of spans) {
+    if (sp.parentSpanId && byId.has(sp.parentSpanId)) {
+      out.push({ from: sp.parentSpanId, to: sp.id, kind: sp.kind || 'run' });
+    }
+  }
+  return out;
+}
+
+export function computeFileStats(spans) {
+  if (!Array.isArray(spans) || !spans.length) return [];
+  const stats = new Map();
+  for (const sp of spans) {
+    if (!Array.isArray(sp.files) || !sp.files.length) continue;
+    const isWrite = sp.meta?.fileOp === 'write'
+      || /write|edit|patch|replace|create|delete|multi_edit/i.test(String(sp.name || ''));
+    for (const file of sp.files) {
+      if (!file) continue;
+      const cur = stats.get(file) || { path: file, reads: 0, writes: 0, total: 0 };
+      if (isWrite) cur.writes += 1; else cur.reads += 1;
+      cur.total += 1;
+      stats.set(file, cur);
+    }
+  }
+  return [...stats.values()].sort((a, b) => b.total - a.total || a.path.localeCompare(b.path));
+}
+
+export function applySpanEventToDetail(detail, ev) {
+  if (!detail || !ev) return detail;
+  if (ev.type === 'trace_end' && ev.trace && ev.trace.id === detail.id) {
+    return {
+      ...detail,
+      ...ev.trace,
+      spans: detail.spans || [],
+      edges: detail.edges || deriveEdges(detail.spans || []),
+      fileStats: detail.fileStats || computeFileStats(detail.spans || []),
+    };
+  }
+  if (ev.traceId && ev.traceId !== detail.id) return detail;
+
+  const prevSpans = Array.isArray(detail.spans) ? detail.spans : [];
+
+  if (ev.type === 'span_start' && ev.span) {
+    const exists = prevSpans.some((s) => s.id === ev.span.id);
+    const spans = exists
+      ? prevSpans.map((s) => (s.id === ev.span.id ? { ...s, ...ev.span } : s))
+      : [...prevSpans, ev.span].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+    return {
+      ...detail,
+      spanCount: Math.max(detail.spanCount || 0, spans.length),
+      spans,
+      edges: deriveEdges(spans),
+      fileStats: computeFileStats(spans),
+    };
+  }
+
+  if (ev.type === 'span_update' && ev.spanId && ev.patch) {
+    let found = false;
+    const spans = prevSpans.map((s) => {
+      if (s.id !== ev.spanId) return s;
+      found = true;
+      return { ...s, ...ev.patch, meta: ev.patch.meta ? { ...(s.meta || {}), ...ev.patch.meta } : s.meta };
+    });
+    if (!found) return detail;
+    return {
+      ...detail,
+      spans,
+      fileStats: ev.patch.files ? computeFileStats(spans) : (detail.fileStats || computeFileStats(spans)),
+    };
+  }
+
+  if (ev.type === 'span_end' && ev.span) {
+    const exists = prevSpans.some((s) => s.id === ev.span.id);
+    const spans = exists
+      ? prevSpans.map((s) => (s.id === ev.span.id ? { ...s, ...ev.span } : s))
+      : [...prevSpans, ev.span].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+    return {
+      ...detail,
+      ...(ev.tracePatch || {}),
+      spans,
+      edges: deriveEdges(spans),
+      fileStats: computeFileStats(spans),
+    };
+  }
+
+  return detail;
+}
+
+export function buildSpanTree(spans, collapsedIds = new Set()) {
+  if (!Array.isArray(spans) || !spans.length) {
+    return { rows: [], temporal: [], byId: new Map(), childrenOf: new Map(), roots: [] };
+  }
+  const temporal = [...spans].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+  const byId = new Map(temporal.map((s) => [s.id, s]));
+  const childrenOf = new Map();
+  const roots = [];
+
+  for (const sp of temporal) {
+    if (sp.parentSpanId && byId.has(sp.parentSpanId) && sp.parentSpanId !== sp.id) {
+      if (!childrenOf.has(sp.parentSpanId)) childrenOf.set(sp.parentSpanId, []);
+      childrenOf.get(sp.parentSpanId).push(sp);
+    } else {
+      roots.push(sp);
+    }
+  }
+
+  const descCount = new Map();
+  const countDesc = (id, stack = new Set()) => {
+    if (descCount.has(id)) return descCount.get(id);
+    if (stack.has(id)) return 0;
+    stack.add(id);
+    const kids = childrenOf.get(id) || [];
+    let total = kids.length;
+    for (const k of kids) total += countDesc(k.id, stack);
+    descCount.set(id, total);
+    return total;
+  };
+  for (const sp of temporal) countDesc(sp.id);
+
+  const rows = [];
+  const visited = new Set();
+  const markHidden = (id) => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    for (const k of childrenOf.get(id) || []) markHidden(k.id);
+  };
+  const walk = (sp, depth) => {
+    if (visited.has(sp.id)) return;
+    visited.add(sp.id);
+    const kids = childrenOf.get(sp.id) || [];
+    const collapsed = collapsedIds.has(sp.id);
+    rows.push({
+      span: sp,
+      depth,
+      isRoot: !sp.parentSpanId || !byId.has(sp.parentSpanId),
+      hasChildren: kids.length > 0,
+      childCount: descCount.get(sp.id) || 0,
+      collapsed,
+    });
+    if (collapsed) {
+      for (const k of kids) markHidden(k.id);
+    } else {
+      for (const k of kids) walk(k, depth + 1);
+    }
+  };
+  for (const r of roots) walk(r, 0);
+  // Safety net if cycles left any span unvisited
+  for (const sp of temporal) if (!visited.has(sp.id)) walk(sp, 0);
+
+  return { rows, temporal, byId, childrenOf, roots };
+}
+
+const NODE_BIG = { w: 192, h: 58, rx: 12 };
+const NODE_TOOL = { w: 164, h: 44, rx: 10 };
+const STEP_X = 236;
+const GAP_Y = 18;
+const ROOT_GAP_Y = 28;
+const PAD_X = 36;
+const PAD_Y = 32;
+
+export function computeGraphLayout(spans, rawEdges = null) {
+  if (!Array.isArray(spans) || !spans.length) {
+    return { nodes: [], edges: [], width: 640, height: 360, minX: 0, minY: 0, maxX: 640, maxY: 360 };
+  }
+  const { byId, childrenOf, roots, temporal } = buildSpanTree(spans);
+
+  const placed = new Map();
+  let nextY = PAD_Y;
+  const visited = new Set();
+
+  const dimsOf = (sp) => (sp.kind === 'tool' ? NODE_TOOL : NODE_BIG);
+
+  const place = (sp, depth) => {
+    if (visited.has(sp.id)) return placed.get(sp.id);
+    visited.add(sp.id);
+    const { w, h, rx } = dimsOf(sp);
+    const x = PAD_X + depth * STEP_X;
+    const kids = (childrenOf.get(sp.id) || []).filter((k) => !visited.has(k.id));
+
+    let y;
+    if (!kids.length) {
+      y = nextY;
+      nextY += h + GAP_Y;
+    } else {
+      const childNodes = kids.map((k) => place(k, depth + 1)).filter(Boolean);
+      if (childNodes.length) {
+        const firstCenter = childNodes[0].y + childNodes[0].h / 2;
+        const lastCenter = childNodes[childNodes.length - 1].y + childNodes[childNodes.length - 1].h / 2;
+        y = Math.round((firstCenter + lastCenter) / 2 - h / 2);
+      } else {
+        y = nextY;
+        nextY += h + GAP_Y;
+      }
+    }
+
+    const node = {
+      id: sp.id,
+      span: sp,
+      x,
+      y,
+      w,
+      h,
+      rx,
+      depth,
+      isRoot: !sp.parentSpanId || !byId.has(sp.parentSpanId),
+    };
+    placed.set(sp.id, node);
+    return node;
+  };
+
+  roots.forEach((r, idx) => {
+    if (idx > 0) nextY += ROOT_GAP_Y;
+    place(r, 0);
+  });
+  for (const sp of temporal) {
+    if (!visited.has(sp.id)) {
+      nextY += ROOT_GAP_Y;
+      place(sp, 0);
+    }
+  }
+
+  const nodes = [...placed.values()];
+  const edgeSpecs = Array.isArray(rawEdges) && rawEdges.length ? rawEdges : deriveEdges(temporal);
+  const edgeKeys = new Set();
+  const edges = [];
+
+  for (const e of edgeSpecs) {
+    const a = placed.get(e.from);
+    const b = placed.get(e.to);
+    if (!a || !b) continue;
+    const key = `${a.id}->${b.id}`;
+    if (edgeKeys.has(key)) continue;
+    edgeKeys.add(key);
+    const x1 = a.x + a.w;
+    const y1 = a.y + a.h / 2;
+    const x2 = b.x;
+    const y2 = b.y + b.h / 2;
+    const cx = x1 + Math.max(24, (x2 - x1) * 0.5);
+    const kind = e.kind || b.span.kind || 'run';
+    edges.push({
+      id: key,
+      from: a.id,
+      to: b.id,
+      kind,
+      dashed: Boolean(spanKindMeta(kind).dashed),
+      running: b.span.status === 'running',
+      error: b.span.status === 'error',
+      d: `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`,
+    });
+  }
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const n of nodes) {
+    if (n.x < minX) minX = n.x;
+    if (n.y < minY) minY = n.y;
+    if (n.x + n.w > maxX) maxX = n.x + n.w;
+    if (n.y + n.h > maxY) maxY = n.y + n.h;
+  }
+  minX = Math.max(0, minX - PAD_X);
+  minY = Math.max(0, minY - PAD_Y);
+  maxX += PAD_X;
+  maxY += PAD_Y;
+
+  return {
+    nodes,
+    edges,
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: Math.max(320, maxX - minX),
+    height: Math.max(220, maxY - minY),
+  };
+}

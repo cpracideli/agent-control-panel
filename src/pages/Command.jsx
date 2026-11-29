@@ -1,14 +1,25 @@
-// Command center: bot cards that light up while running, plus an animated timeline of today's events.
-import { useMemo, useState } from 'react';
-import { CalendarClock, CheckSquare, FileCode2, Inbox, ListTodo, MessageSquare, Sparkles, X, Zap } from 'lucide-react';
+// Command center: bot cards that light up while running, today's timeline, and the live Trace Flow sub-tab.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CalendarClock, CheckSquare, FileCode2, GitFork, Inbox, LayoutDashboard, ListTodo, MessageSquare, Sparkles, X, Zap } from 'lucide-react';
 import { bridge } from '../api.js';
 import { useT } from '../i18n.jsx';
 import { Card, ErrorBox, useFmt, useLoad } from '../ui.jsx';
 import { BotAvatar } from './Bots.jsx';
+import TraceFlow from './TraceFlow.jsx';
+import { SYS_PROMPT_RE } from '../lib/traceTree.js';
 
 const sameDay = (iso) => iso && new Date(iso).toDateString() === new Date().toDateString();
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-const SYS_PROMPT_RE = /^(Você está conversando com o usuário|IMPORTANTE:\s*agora você atende um PEDIDO DE OUTRO BOT|\[Pedido do bot |\[Contexto recuperado automaticamente|\[Conversa em grupo:)/i;
+
+function parseCommandHash(raw = typeof window !== 'undefined' ? window.location.hash : '') {
+  const m = /^#\/?(?:command\/flow|traces)(?:\/([^/?#]+))?/i.exec(String(raw || ''));
+  if (!m) return { tab: 'overview', traceId: '' };
+  let traceId = '';
+  if (m[1]) {
+    try { traceId = decodeURIComponent(m[1]); } catch { traceId = m[1]; }
+  }
+  return { tab: 'flow', traceId };
+}
 
 function runLabel(run, task, act, chat) {
   if (task?.title) return task.title;
@@ -20,15 +31,15 @@ function runLabel(run, task, act, chat) {
   return 'Em execução…';
 }
 
-function BotCard({ bot, entry, tickets, f }) {
+function BotCard({ bot, entry, tickets, f, onInspectFlow }) {
   const run = entry?.run;
   const task = entry?.task;
   const count = entry?.count || 0;
   const on = Boolean(run);
   const elapsed = run ? Math.max(0, Date.now() - run.started) : 0;
   const botColor = typeof bot.color === 'string' && bot.color.trim() ? bot.color.trim() : '#0a84ff';
-  return (
-    <div className={'cc-bot' + (on ? ' on' : '')} style={{ '--bot': botColor }}>
+  const body = (
+    <>
       <span className="cc-avatar"><BotAvatar bot={bot} size={48} />{on && <i className="cc-dot" aria-label="em execução" />}</span>
       <div className="cc-info">
         <b className="ellipsis">{bot.name}</b>
@@ -41,6 +52,24 @@ function BotCard({ bot, entry, tickets, f }) {
           </span>
         )}
       </div>
+    </>
+  );
+  if (on && onInspectFlow) {
+    return (
+      <button
+        type="button"
+        className="cc-bot on cc-bot-btn press"
+        style={{ '--bot': botColor }}
+        title={`Abrir Fluxo ao Vivo de ${bot.name}`}
+        onClick={() => onInspectFlow(bot.id)}
+      >
+        {body}
+      </button>
+    );
+  }
+  return (
+    <div className={'cc-bot' + (on ? ' on' : '')} style={{ '--bot': botColor }}>
+      {body}
     </div>
   );
 }
@@ -48,6 +77,9 @@ function BotCard({ bot, entry, tickets, f }) {
 export default function Command() {
   const t = useT();
   const f = useFmt();
+  const [route, setRoute] = useState(() => parseCommandHash());
+  const [focusBotId, setFocusBotId] = useState('');
+  const [flowRunning, setFlowRunning] = useState(null);
   const [onboardDismissed, setOnboardDismissed] = useState(() => {
     try { return localStorage.getItem('acp_onboard_dismissed') === '1'; } catch { return false; }
   });
@@ -55,6 +87,18 @@ export default function Command() {
     setOnboardDismissed(true);
     try { localStorage.setItem('acp_onboard_dismissed', '1'); } catch {}
   };
+
+  useEffect(() => {
+    const onHash = () => {
+      const h = window.location.hash || '';
+      if (/^#\/?(?:command|traces)(?:$|[/?#])/i.test(h)) {
+        setRoute(parseCommandHash(h));
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
   const bots = useLoad(() => bridge.bots(), [], { interval: 60000, cacheKey: '/bridge/bots' });
   const ov = useLoad(() => bridge.overview(), [], { interval: 4000 });
   const activity = useLoad(() => bridge.activity(), [], { interval: 4000 });
@@ -75,7 +119,7 @@ export default function Command() {
     }
     const m = {};
     for (const r of running) {
-      const task = taskList.find((t) => t.chatId === r.chatId);
+      const task = taskList.find((tk) => tk.chatId === r.chatId);
       const act = actByChat[r.chatId];
       const chat = chatById[r.chatId];
       const id = r.bot || task?.bot || act?.bot || chat?.bot || 'default';
@@ -95,21 +139,21 @@ export default function Command() {
   }, [running, taskList, activity.data, chats.data]);
   const openTickets = useMemo(() => {
     const m = {};
-    for (const t of Array.isArray(tickets.data) ? tickets.data : []) if (t.status !== 'done') m[t.bot] = (m[t.bot] || 0) + 1;
+    for (const tk of Array.isArray(tickets.data) ? tickets.data : []) if (tk.status !== 'done') m[tk.bot] = (m[tk.bot] || 0) + 1;
     return m;
   }, [tickets.data]);
 
   const events = useMemo(() => {
     const ev = [];
-    for (const t of taskList) {
-      if (sameDay(t.created)) ev.push({ at: t.created, kind: 'task', text: `${t.botName || t.bot} iniciou: ${t.title}` });
-      if (t.doneAt && sameDay(t.doneAt)) ev.push({ at: t.doneAt, kind: t.status === 'error' ? 'err' : 'done', text: `${t.botName || t.bot} terminou: ${t.title}${t.cost ? ' · $' + t.cost.toFixed(2) : ''}` });
+    for (const tk of taskList) {
+      if (sameDay(tk.created)) ev.push({ at: tk.created, kind: 'task', text: `${tk.botName || tk.bot} iniciou: ${tk.title}` });
+      if (tk.doneAt && sameDay(tk.doneAt)) ev.push({ at: tk.doneAt, kind: tk.status === 'error' ? 'err' : 'done', text: `${tk.botName || tk.bot} terminou: ${tk.title}${tk.cost ? ' · $' + tk.cost.toFixed(2) : ''}` });
     }
     for (const s of Array.isArray(scheds.data) ? scheds.data : []) {
       const at = s.lastRunInfo?.at || s.lastRun;
       if (sameDay(at)) ev.push({ at, kind: 'sched', text: `Rotina: ${s.description || s.id} (${s.lastStatus || 'ok'})` });
     }
-    for (const t of Array.isArray(tickets.data) ? tickets.data : []) if (sameDay(t.updated)) ev.push({ at: t.updated, kind: 'ticket', text: `Ticket ${t.id}: ${t.title.slice(0, 70)}` });
+    for (const tk of Array.isArray(tickets.data) ? tickets.data : []) if (sameDay(tk.updated)) ev.push({ at: tk.updated, kind: 'ticket', text: `Ticket ${tk.id}: ${tk.title.slice(0, 70)}` });
     return ev.sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 40);
   }, [taskList, scheds.data, tickets.data]);
 
@@ -119,8 +163,74 @@ export default function Command() {
   const activeBots = botList.filter((b) => Boolean(byBot[b.id]));
   const idleBots = botList.filter((b) => !byBot[b.id]);
 
+  const openTab = useCallback((nextTab, opts = {}) => {
+    const nextTraceId = opts.traceId || '';
+    setFocusBotId(opts.botId || '');
+    setRoute({ tab: nextTab, traceId: nextTraceId });
+    const nextHash = nextTab === 'flow'
+      ? (nextTraceId ? '#/command/flow/' + encodeURIComponent(nextTraceId) : '#/command/flow')
+      : '#/command';
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(window.history.state, '', nextHash);
+    }
+  }, []);
+
+  const syncTraceHash = useCallback((traceId) => {
+    const nextHash = traceId ? '#/command/flow/' + encodeURIComponent(traceId) : '#/command/flow';
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(window.history.state, '', nextHash);
+    }
+  }, []);
+
+  const liveBadgeCount = route.tab === 'flow' && flowRunning !== null ? flowRunning : running.length;
+
+  const subTabs = (
+    <div className="seg big cc-subtabs" role="tablist" aria-label="Visões do Centro de Comando">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={route.tab === 'overview'}
+        className={route.tab === 'overview' ? 'on' : ''}
+        onClick={() => openTab('overview')}
+      >
+        <LayoutDashboard size={14} /> Visão Geral
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={route.tab === 'flow'}
+        className={route.tab === 'flow' ? 'on' : ''}
+        onClick={() => openTab('flow')}
+      >
+        <GitFork size={14} /> Fluxo ao Vivo
+        {liveBadgeCount > 0 && (
+          <span className="tr-tab-live" aria-label={`${liveBadgeCount} em execução`}>
+            <i aria-hidden />
+            <span>{liveBadgeCount}</span>
+          </span>
+        )}
+      </button>
+    </div>
+  );
+
+  if (route.tab === 'flow') {
+    return (
+      <div className="page page-wide tr-page">
+        <TraceFlow
+          bots={botList}
+          initialTraceId={route.traceId}
+          focusBotId={focusBotId}
+          onSelectTraceHash={syncTraceHash}
+          onRunningCountChange={setFlowRunning}
+          topLeftSlot={subTabs}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="page">
+      <div className="cc-subtabs-row">{subTabs}</div>
       <ErrorBox error={ov.error && 'Ponte: ' + ov.error} onRetry={() => ov.reload()} />
       {!onboardDismissed && (
         <Card
@@ -145,7 +255,7 @@ export default function Command() {
         </Card>
       )}
       <div className="cc-head">
-        <button type="button" className="stat press" onClick={() => { window.location.hash = '#/board'; }}>
+        <button type="button" className="stat press" onClick={() => openTab('flow')}>
           <small>{t('cc.running')}</small><b>{running.length}</b>
         </button>
         <button type="button" className="stat press" onClick={() => { window.location.hash = '#/board'; }}>
@@ -158,7 +268,16 @@ export default function Command() {
       <Card title="Bots" icon={Zap}>
         {activeBots.length > 0 && (
           <div className="cc-grid" style={{ marginBottom: idleBots.length ? 12 : 0 }}>
-            {activeBots.map((b) => <BotCard key={b.id} bot={b} f={f} entry={byBot[b.id]} tickets={openTickets[b.id]} />)}
+            {activeBots.map((b) => (
+              <BotCard
+                key={b.id}
+                bot={b}
+                f={f}
+                entry={byBot[b.id]}
+                tickets={openTickets[b.id]}
+                onInspectFlow={(botId) => openTab('flow', { botId })}
+              />
+            ))}
           </div>
         )}
         {idleBots.length > 0 && (
