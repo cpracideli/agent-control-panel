@@ -235,14 +235,18 @@ function ProviderSummary({ providers, lang, f, t }) {
                   {provider.total.cacheRead > 0 && <span className="muted usage-provider-sub">{t('use.cacheHint', { n: compact(lang, provider.total.cacheRead) })}</span>}
                 </div>
                 <div>
-                  <span className="muted small">{provider.total.msgs != null && provider.total.runs == null ? 'Respostas' : 'Execuções'}</span>
+                  <span className="muted small">
+                    {provider.total.msgs != null && provider.total.runs == null
+                      ? t(key === 'opencode' ? 'use.ocLlmStepsLabel' : 'use.repliesLabel')
+                      : t('use.runsLabel')}
+                  </span>
                   <b>{runsVal == null ? '—' : compact(lang, runsVal)}</b>
                   {provider.total.runs != null && provider.total.msgs > 0 && provider.total.msgs !== provider.total.runs && (
-                    <span className="muted usage-provider-sub">{t('use.msgs', { n: compact(lang, provider.total.msgs) })}</span>
+                    <span className="muted usage-provider-sub">{t(key === 'opencode' ? 'use.ocLlmSteps' : 'use.msgs', { n: compact(lang, provider.total.msgs) })}</span>
                   )}
                 </div>
                 <div>
-                  <span className="muted small">{showCredits ? t('use.credits') : (estimatedCost ? 'Custo estimado' : 'Custo')}</span>
+                  <span className="muted small">{showCredits ? t('use.credits') : t(estimatedCost ? 'use.estCostLabel' : 'use.costLabel')}</span>
                   <b>
                     {showCredits
                       ? (provider.total.credits == null ? '—' : fmtDec(lang, provider.total.credits))
@@ -392,7 +396,7 @@ function CopilotBody({ cp, lang, t }) {
               <b>{fmtDec(lang, m.credits)}</b>
             </div>
             <div>
-              <span className="muted small">{lang?.startsWith('en') ? 'Requests' : 'Pedidos'}</span>
+              <span className="muted small">{t('use.requestsLabel')}</span>
               <b>{fmtDec(lang, m.requests)}</b>
             </div>
           </div>
@@ -408,7 +412,36 @@ function CopilotBody({ cp, lang, t }) {
 function OpencodeBody({ oc, lang, f, t }) {
   const m = oc.month || {};
   const when = (iso) => new Date(iso).toLocaleString(lang, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const hasActivity = (m.tokens || 0) > 0 || (m.messages || 0) > 0 || (m.cacheRead || 0) > 0;
+  const hasActivity = (m.tokens || 0) > 0 || (m.runs || 0) > 0 || (m.messages || 0) > 0 || (m.cacheRead || 0) > 0;
+  const isPaid = oc.plan === 'paid';
+  const costUsd = Number(m.costUsd) || 0;
+  const showFreeCost = !isPaid && costUsd === 0;
+  const est = oc.estimate;
+  const windowHours = est?.windowHours || 24;
+  const estLabel = est?.model
+    ? `${t('use.ocEstimate', { h: windowHours })} · ${est.model}`
+    : t('use.ocEstimate', { h: windowHours });
+
+  const modelEntries = oc.models && typeof oc.models === 'object'
+    ? Object.entries(oc.models)
+      .filter(([, info]) => info && typeof info === 'object')
+      .sort(([idA, a], [idB, b]) => {
+        const limA = a.rateLimited ? 1 : 0;
+        const limB = b.rateLimited ? 1 : 0;
+        if (limA !== limB) return limB - limA;
+        const pctA = Number(a.estimate?.percent ?? -1);
+        const pctB = Number(b.estimate?.percent ?? -1);
+        if (pctA !== pctB) return pctB - pctA;
+        return idA.localeCompare(idB);
+      })
+    : [];
+  const showModelStatuses = modelEntries.length > 1 || Boolean(oc.partialRateLimited) || modelEntries.some(([, info]) => info.rateLimited);
+
+  const hasRuns = m.runs != null;
+  const stepsPart = hasRuns && m.messages > 0 && m.messages !== m.runs ? t('use.ocLlmSteps', { n: compact(lang, m.messages) }) : '';
+  const sessionsPart = m.sessions > 0 ? t('use.sessions', { n: compact(lang, m.sessions) }) : '';
+  const runsSub = [stepsPart, sessionsPart].filter(Boolean).join(' · ');
+
   return (
     <>
       {oc.error ? (
@@ -419,16 +452,37 @@ function OpencodeBody({ oc, lang, f, t }) {
       ) : (
         <>
           <LimitStatus v={oc} />
-          <p className="small muted" style={{ margin: 0 }}>{t('use.ocFreeMode')}</p>
+          <p className="small muted" style={{ margin: 0 }}>{isPaid ? t('use.ocPaidMode') : t('use.ocFreeMode')}</p>
         </>
       )}
-      {oc.estimate && oc.estimate.percent != null && (
+      {est && est.percent != null && (
         <Meter
-          label={t('use.ocEstimate', { h: oc.estimate.windowHours })}
-          percent={oc.estimate.percent}
-          resetsAt={oc.estimate.freesAt || undefined}
-          sub={oc.estimate.limit ? t('use.ocEstimateSub', { used: oc.estimate.used, limit: oc.estimate.limit, n: oc.estimate.samples }) : undefined}
+          label={estLabel}
+          percent={est.percent}
+          resetsAt={est.freesAt || undefined}
+          sub={est.limit ? t('use.ocEstimateSub', { used: est.used, limit: est.limit, n: est.samples }) : undefined}
         />
+      )}
+      {showModelStatuses && (
+        <div className="usage-oc-models" aria-label={t('use.ocModelsStatus')}>
+          {modelEntries.map(([modelId, info]) => {
+            const mEst = info.estimate;
+            const mLimited = Boolean(info.rateLimited) || (mEst?.percent >= 100 && (!mEst.freesAt || new Date(mEst.freesAt).getTime() > Date.now()));
+            const metaParts = [];
+            if (mLimited && mEst?.freesAt) metaParts.push(resetsIn(t, lang, mEst.freesAt));
+            else if (!mLimited && mEst?.percent != null) metaParts.push(`${Math.round(mEst.percent)}%`);
+            if (mEst?.limit && mEst?.used != null) metaParts.push(`${mEst.used}/${mEst.limit}`);
+            return (
+              <div key={modelId} className="usage-oc-model">
+                <span className="ellipsis usage-oc-model-name" title={modelId}>{modelId}</span>
+                <span className="usage-oc-model-right">
+                  {metaParts.length > 0 && <span className="muted small">{metaParts.join(' · ')}</span>}
+                  <Badge kind={mLimited ? 'err' : 'ok'}>{t(mLimited ? 'use.ocModelLimited' : 'use.ocModelAvail')}</Badge>
+                </span>
+              </div>
+            );
+          })}
+        </div>
       )}
       {hasActivity ? (
         <div className="usage-card-meta">
@@ -439,13 +493,13 @@ function OpencodeBody({ oc, lang, f, t }) {
               {m.cacheRead > 0 && <span className="muted usage-provider-sub">{t('use.cacheHint', { n: compact(lang, m.cacheRead) })}</span>}
             </div>
             <div>
-              <span className="muted small">{lang?.startsWith('en') ? 'Replies' : 'Respostas'}</span>
-              <b>{compact(lang, m.messages)}</b>
-              {m.sessions > 0 && <span className="muted usage-provider-sub">{t('use.sessions', { n: compact(lang, m.sessions) })}</span>}
+              <span className="muted small">{t(hasRuns ? 'use.ocRuns' : 'use.ocLlmStepsLabel')}</span>
+              <b>{compact(lang, hasRuns ? m.runs : m.messages)}</b>
+              {runsSub && <span className="muted usage-provider-sub" title={runsSub}>{runsSub}</span>}
             </div>
             <div>
-              <span className="muted small">{lang?.startsWith('en') ? 'Cost' : 'Custo'}</span>
-              <b>{m.costUsd > 0 ? f.usd(m.costUsd) : t('use.freeLabel')}</b>
+              <span className="muted small">{t('use.costLabel')}</span>
+              <b>{showFreeCost ? t('use.freeLabel') : f.usd(costUsd)}</b>
             </div>
           </div>
           {Array.isArray(m.models) && m.models.length > 0 && (
@@ -593,7 +647,9 @@ export default function Usage() {
           return { key: entry.key, label: entry.label, short: entry.short, value: metricValue(raw, metric), raw };
         });
         const color = PROVIDER_CHART_COLORS[key] || `var(--chart-${(index % 6) + 1}, var(--accent))`;
-        const countLabel = (record) => record.msgs != null && record.runs == null ? t('use.msgs', { n: record.msgs }) : t('use.runs', { n: record.runs ?? 0 });
+        const countLabel = (record) => record.msgs != null && record.runs == null
+          ? t(key === 'opencode' ? 'use.ocLlmSteps' : 'use.msgs', { n: record.msgs })
+          : t('use.runs', { n: record.runs ?? 0 });
         const noUsdCost = metric === 'cost' && !provider.costSupported && rows.every((r) => r.value == null);
         return (
           <BarChart key={key} title={provider.name + (estimatedCost ? ' (' + t('use.estimated') + ')' : '')} color={color} rows={rows}
@@ -620,11 +676,17 @@ export default function Usage() {
   ));
   const showDeepseek = Boolean(d?.deepseekBalance && d.deepseekBalance.ok);
   const showCopilot = Boolean(d?.copilot && (d.copilot.installed !== false || d.copilot.quotas?.length || d.copilot.month?.tokens > 0 || d.copilot.month?.credits > 0));
-  const showOpencode = Boolean(d?.opencode && (d.opencode.installed !== false || d.opencode.month?.tokens > 0 || d.opencode.month?.messages > 0 || d.opencode.rateLimited));
+  const showOpencode = Boolean(d?.opencode && (d.opencode.installed !== false || d.opencode.month?.tokens > 0 || d.opencode.month?.runs > 0 || d.opencode.month?.messages > 0 || d.opencode.rateLimited || d.opencode.partialRateLimited));
   const extraCount = [showDeepseek, showCopilot, showOpencode].filter(Boolean).length;
   const dsAvail = d?.deepseekBalance?.isAvailable !== false;
   const cpBadge = d?.copilot?.planLabel || d?.copilot?.plan;
-  const ocBadge = d?.opencode?.rateLimited ? t('use.ocLimitTitle') : (d?.opencode?.planLabel || t('use.freeLabel'));
+  const ocPartial = Boolean(!d?.opencode?.rateLimited && (d?.opencode?.partialRateLimited || d?.opencode?.limitedModels?.length > 0));
+  const ocBadge = d?.opencode?.rateLimited
+    ? t('use.ocLimitTitle')
+    : ocPartial
+      ? t('use.ocPartialLimit', { n: d.opencode.limitedModels?.length || 1 })
+      : (d?.opencode?.planLabel || (d?.opencode?.plan === 'paid' ? t('use.paidLabel') : t('use.freeLabel')));
+  const ocBadgeKind = d?.opencode?.rateLimited ? 'err' : ocPartial ? 'warn' : 'muted';
   const spending = d?.spending && <SpendingCard spending={d.spending} routineForecasts={d.routineForecasts} onSaved={() => u.reload(true)} />;
 
   if (mobile) {
@@ -661,7 +723,7 @@ export default function Usage() {
           </ListGroup>
         )}
         {showOpencode && (
-          <ListGroup title={<span className="with-ic"><ProvIcon id="opencode" size={14} /> OpenCode <Badge kind={d.opencode.rateLimited ? 'warn' : 'muted'}>{ocBadge}</Badge></span>}>
+          <ListGroup title={<span className="with-ic"><ProvIcon id="opencode" size={14} /> OpenCode <Badge kind={ocBadgeKind}>{ocBadge}</Badge></span>}>
             <div className="group-form">
               <OpencodeBody oc={d.opencode} lang={lang} f={f} t={t} />
             </div>
@@ -713,7 +775,7 @@ export default function Usage() {
             </Card>
           )}
           {showOpencode && (
-            <Card title="OpenCode" icon={OpencodeIcon} actions={<Badge kind={d.opencode.rateLimited ? 'warn' : 'muted'}>{ocBadge}</Badge>}>
+            <Card title="OpenCode" icon={OpencodeIcon} actions={<Badge kind={ocBadgeKind}>{ocBadge}</Badge>}>
               <OpencodeBody oc={d.opencode} lang={lang} f={f} t={t} />
             </Card>
           )}

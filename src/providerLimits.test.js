@@ -348,6 +348,148 @@ describe('getProviderLimitStatus — generic providers', () => {
   });
 });
 
+describe('getProviderLimitStatus — OpenCode', () => {
+  it('blocks when rateLimited is true even without limits array', () => {
+    const usage = {
+      opencode: {
+        plan: 'free',
+        planLabel: 'Gratuito',
+        rateLimited: true,
+        estimate: null,
+      },
+    };
+    const res = getProviderLimitStatus(usage, { provider: 'opencode' }, PROVIDERS, NOW);
+    assert.ok(res?.limited);
+    assert.equal(res.provider, 'opencode');
+    assert.equal(res.providerName, 'OpenCode');
+    assert.equal(res.percent, 100);
+    assert.equal(res.resetsAt, null);
+
+    const pickerRes = getProviderPickerLimit(usage, 'opencode', PROVIDERS, NOW);
+    assert.ok(pickerRes?.limited);
+    assert.equal(pickerRes.percent, 100);
+  });
+
+  it('blocks when rateLimited is true using estimate.freesAt as resetsAt', () => {
+    const usage = {
+      opencode: {
+        rateLimited: true,
+        estimate: {
+          estimated: true,
+          windowHours: 24,
+          used: 0,
+          limit: 20,
+          percent: 100,
+          samples: 2,
+          freesAt: IN_2_HOURS,
+          model: 'minimax-m2.5-free',
+        },
+      },
+    };
+    const res = getProviderLimitStatus(usage, { provider: 'opencode' }, PROVIDERS, NOW);
+    assert.ok(res?.limited);
+    assert.equal(res.percent, 100);
+    assert.equal(res.resetsAt, IN_2_HOURS);
+    assert.equal(res.groupLabel, 'minimax-m2.5-free');
+  });
+
+  it('blocks when estimate.percent reaches 100 and freesAt is in the future, ignores expired or < 100%', () => {
+    const atLimit = {
+      opencode: {
+        rateLimited: false,
+        estimate: {
+          estimated: true,
+          windowHours: 24,
+          used: 20,
+          limit: 20,
+          percent: 100,
+          samples: 3,
+          freesAt: IN_10_MIN,
+          model: 'big-pickle',
+        },
+      },
+    };
+    const res = getProviderLimitStatus(atLimit, { provider: 'opencode' }, PROVIDERS, NOW);
+    assert.ok(res?.limited);
+    assert.equal(res.kind, 'estimate');
+    assert.equal(res.percent, 100);
+    assert.equal(res.resetsAt, IN_10_MIN);
+
+    const expired = {
+      opencode: {
+        rateLimited: false,
+        estimate: { ...atLimit.opencode.estimate, freesAt: PAST_5_MIN },
+      },
+    };
+    assert.equal(getProviderLimitStatus(expired, { provider: 'opencode' }, PROVIDERS, NOW), null);
+
+    const below = {
+      opencode: {
+        rateLimited: false,
+        estimate: { ...atLimit.opencode.estimate, percent: 85 },
+      },
+    };
+    assert.equal(getProviderLimitStatus(below, { provider: 'opencode' }, PROVIDERS, NOW), null);
+  });
+
+  it('handles per-model limits[] with partialRateLimited without blocking free models or picker', () => {
+    const usage = {
+      opencode: {
+        plan: 'free',
+        rateLimited: false,
+        partialRateLimited: true,
+        limitedModels: ['minimax-m2.5-free'],
+        limits: [
+          { kind: 'model', label: 'minimax-m2.5-free', percent: 100, resetsAt: IN_2_HOURS, estimated: true, rateLimited: true },
+          { kind: 'model', label: 'big-pickle', percent: 25, resetsAt: IN_2_HOURS, estimated: true, rateLimited: false },
+        ],
+      },
+    };
+
+    const blocked = getProviderLimitStatus(
+      usage,
+      { provider: 'opencode', model: 'opencode/minimax-m2.5-free' },
+      PROVIDERS,
+      NOW,
+    );
+    assert.ok(blocked?.limited);
+    assert.equal(blocked.kind, 'model');
+    assert.equal(blocked.groupLabel, 'minimax-m2.5-free');
+    assert.equal(blocked.percent, 100);
+    assert.equal(blocked.resetsAt, IN_2_HOURS);
+
+    assert.equal(
+      getProviderLimitStatus(usage, { provider: 'opencode', model: 'opencode/big-pickle' }, PROVIDERS, NOW),
+      null,
+    );
+    assert.equal(getProviderPickerLimit(usage, 'opencode', PROVIDERS, NOW), null);
+  });
+
+  it('blocks picker and chat when all per-model limits[] are exhausted', () => {
+    const usage = {
+      opencode: {
+        rateLimited: true,
+        partialRateLimited: false,
+        limitedModels: ['minimax-m2.5-free', 'big-pickle'],
+        limits: [
+          { kind: 'model', label: 'minimax-m2.5-free', percent: 100, resetsAt: IN_2_HOURS, estimated: true, rateLimited: true },
+          { kind: 'model', label: 'big-pickle', percent: 100, resetsAt: IN_10_MIN, estimated: true, rateLimited: true },
+        ],
+      },
+    };
+
+    const pickerRes = getProviderPickerLimit(usage, 'opencode', PROVIDERS, NOW);
+    assert.ok(pickerRes?.limited);
+    assert.equal(pickerRes.kind, 'model');
+    assert.equal(pickerRes.groupLabel, 'big-pickle');
+    assert.equal(pickerRes.resetsAt, IN_10_MIN);
+
+    const chatRes = getProviderLimitStatus(usage, { provider: 'opencode' }, PROVIDERS, NOW);
+    assert.ok(chatRes?.limited);
+    assert.equal(chatRes.resetsAt, IN_10_MIN);
+  });
+});
+
 describe('getProviderPickerLimit', () => {
   it('checks session/weekly for Claude, ignores model-specific opus limit', () => {
     const usage = {

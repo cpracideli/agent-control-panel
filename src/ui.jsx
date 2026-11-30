@@ -371,7 +371,11 @@ export function useFmt() {
       if (s < 86400) return Math.round(s / 3600) + ' h';
       return Math.round(s / 86400) + ' d';
     },
-    usd: (n) => new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD', minimumFractionDigits: n >= 1 ? 2 : 4, maximumFractionDigits: n >= 1 ? 2 : 4 }).format(n || 0),
+    usd: (n) => {
+      const v = Number(n) || 0;
+      if (v > 0 && v < 0.0001) return '< $0.0001';
+      return new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD', minimumFractionDigits: v >= 1 ? 2 : 4, maximumFractionDigits: v >= 1 ? 2 : 4 }).format(v);
+    },
   };
 }
 

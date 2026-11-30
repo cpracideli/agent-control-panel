@@ -57,8 +57,20 @@ export default function Status() {
         r.push({ s: cpState, t: 'GitHub Copilot (cota)', d: cpDetail });
       }
       if (u.opencode) {
-        const ocState = u.opencode.rateLimited ? 'warn' : u.opencode.error ? 'err' : 'ok';
-        const ocDetail = u.opencode.error || [u.opencode.planLabel || 'Gratuito', u.opencode.month?.messages ? `${u.opencode.month.messages} resp. no mês` : ''].filter(Boolean).join(' · ');
+        const oc = u.opencode;
+        const limitedModels = Array.isArray(oc.limitedModels) ? oc.limitedModels.filter(Boolean) : [];
+        const partial = !oc.rateLimited && (Boolean(oc.partialRateLimited) || limitedModels.length > 0);
+        const ocState = oc.rateLimited ? 'warn' : oc.error ? 'err' : 'ok';
+        const planText = oc.planLabel || (oc.plan === 'paid' ? 'Pago / API' : 'Gratuito');
+        const monthCount = oc.month?.runs != null
+          ? (oc.month.runs > 0 ? `${oc.month.runs} turnos no mês` : '')
+          : (oc.month?.messages ? `${oc.month.messages} passos no mês` : '');
+        const partialNote = partial
+          ? (limitedModels.length ? `limite parcial (${limitedModels.join(', ')}; outros disponíveis)` : 'limite parcial em modelo secundário')
+          : '';
+        const ocDetail = oc.rateLimited
+          ? (oc.error || [planText, limitedModels.length ? `limite atingido (${limitedModels.join(', ')})` : 'limite atingido'].filter(Boolean).join(' · '))
+          : (oc.error || [planText, partialNote, monthCount].filter(Boolean).join(' · '));
         r.push({ s: ocState, t: 'OpenCode', d: ocDetail });
       }
       if (u.deepseekBalance?.ok) {

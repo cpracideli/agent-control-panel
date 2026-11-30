@@ -245,50 +245,164 @@ function evalGroupsLimit(providerId, providerUsage, candidates, providerName, no
   return null;
 }
 
-function evalGenericProvider(providerId, usage, chat, prov, providerName, now) {
+function stripProviderPrefix(modelId, providerId) {
+  const s = String(modelId || '').trim();
+  if (!s) return '';
+  if (providerId && s.toLowerCase().startsWith(providerId.toLowerCase() + '/')) {
+    return s.slice(providerId.length + 1);
+  }
+  return s;
+}
+
+function modelMatches(a, b, providerId) {
+  const sa = stripProviderPrefix(a, providerId);
+  const sb = stripProviderPrefix(b, providerId);
+  if (!sa || !sb) return false;
+  if (sa.toLowerCase() === sb.toLowerCase()) return true;
+  const na = normalizeModelName(sa);
+  const nb = normalizeModelName(sb);
+  const fa = normalizeModelFull(sa);
+  const fb = normalizeModelFull(sb);
+  return (Boolean(na) && na === nb) || (Boolean(fa) && fa === fb);
+}
+
+function isItemLimited(item, now) {
+  if (!item || typeof item !== 'object') return false;
+  if (isWindowLimited(item, now)) return true;
+  if (item.rateLimited === true) {
+    const resetMs = parseResetMs(item.resetsAt || item.freesAt);
+    if (resetMs !== null && resetMs <= now) return false;
+    return true;
+  }
+  return false;
+}
+
+function buildGenericLimitResult(providerId, providerName, rec, item, now, fallbackKind = 'limit') {
+  const resetsAt = item.resetsAt || item.freesAt || null;
+  const rawPct = Number(item.percent);
+  const percent = Number.isFinite(rawPct) ? (item.rateLimited ? Math.max(100, rawPct) : rawPct) : 100;
+  const reason = item.reason || rec.reason;
+  return {
+    limited: true,
+    provider: providerId,
+    providerName,
+    kind: item.kind || fallbackKind,
+    groupLabel: item.label || item.model || null,
+    percent,
+    resetsAt,
+    remainingMs: remainingFor(resetsAt, now),
+    stale: Boolean(rec.stale),
+    ...(reason ? { reason } : {}),
+  };
+}
+
+function evalGenericProvider(providerId, usage, chat, prov, providerName, now, { pickerOnly = false } = {}) {
   const rec = usage?.[providerId] || usage?.providers?.[providerId];
   if (!rec || typeof rec !== 'object') return null;
 
+  const rawId = chat?.model || '';
+  const modelObj = rawId && Array.isArray(prov?.models) ? prov.models.find((m) => m.id === rawId) : null;
+  const modelCandidates = [rawId, modelObj?.label, !rawId ? chat?.effModel : '', prov?.defaultModel].filter(Boolean);
+
   if (Array.isArray(rec.limits) && rec.limits.length) {
-    const active = rec.limits.filter((l) => isWindowLimited(l, now));
-    if (active.length) {
-      const chosen = pickFurthestReset(active);
-      return {
-        limited: true,
-        provider: providerId,
-        providerName,
-        kind: chosen.kind || 'limit',
-        groupLabel: chosen.label || null,
-        percent: Number(chosen.percent),
-        resetsAt: chosen.resetsAt || null,
-        remainingMs: remainingFor(chosen.resetsAt, now),
-        stale: Boolean(rec.stale),
-        ...(chosen.reason || rec.reason ? { reason: chosen.reason || rec.reason } : {}),
-      };
+    const modelLimits = rec.limits.filter((l) => String(l?.kind || '').toLowerCase() === 'model');
+    const otherLimits = rec.limits.filter((l) => String(l?.kind || '').toLowerCase() !== 'model');
+
+    const activeOther = otherLimits.filter((l) => isItemLimited(l, now));
+    if (activeOther.length) {
+      const chosen = pickFurthestReset(activeOther);
+      return buildGenericLimitResult(providerId, providerName, rec, chosen, now, 'limit');
     }
-    return null;
+
+    if (modelLimits.length) {
+      if (!pickerOnly && modelCandidates.length) {
+        const matched = modelLimits.find((l) => modelCandidates.some((c) => modelMatches(c, l.label || l.model, providerId)));
+        if (matched) {
+          return isItemLimited(matched, now)
+            ? buildGenericLimitResult(providerId, providerName, rec, matched, now, 'model')
+            : null;
+        }
+      }
+
+      const activeModels = modelLimits.filter((l) => isItemLimited(l, now));
+      const allModelsLimited = activeModels.length === modelLimits.length && rec.partialRateLimited !== true;
+      if (allModelsLimited) {
+        const chosen = pickEarliestReset(activeModels);
+        return buildGenericLimitResult(providerId, providerName, rec, chosen, now, 'model');
+      }
+      if (rec.rateLimited === true) {
+        if (activeModels.length) {
+          const chosen = pickEarliestReset(activeModels);
+          return buildGenericLimitResult(providerId, providerName, rec, chosen, now, 'model');
+        }
+      } else {
+        return null;
+      }
+    } else if (rec.rateLimited !== true) {
+      return null;
+    }
   }
 
   if (Array.isArray(rec.groups) && rec.groups.length) {
-    const rawId = chat?.model || '';
-    const modelObj = rawId && Array.isArray(prov?.models) ? prov.models.find((m) => m.id === rawId) : null;
-    const candidates = [rawId, modelObj?.label, !rawId ? chat?.effModel : '', prov?.defaultModel].filter(Boolean);
-    return evalGroupsLimit(providerId, rec, candidates, providerName, now);
+    return evalGroupsLimit(providerId, rec, modelCandidates, providerName, now, { allOnly: pickerOnly });
+  }
+
+  if (!pickerOnly && rec.models && typeof rec.models === 'object' && !Array.isArray(rec.models) && modelCandidates.length) {
+    const entries = Object.entries(rec.models);
+    const matchedEntry = entries.find(([mId]) => modelCandidates.some((c) => modelMatches(c, mId, providerId)));
+    if (matchedEntry) {
+      const [mId, mRec] = matchedEntry;
+      const mResetsAt = mRec?.estimate?.freesAt || mRec?.resetsAt || null;
+      const mItem = {
+        kind: 'model',
+        label: mId,
+        percent: mRec?.estimate?.percent ?? (mRec?.rateLimited ? 100 : 0),
+        resetsAt: mResetsAt,
+        rateLimited: Boolean(mRec?.rateLimited),
+      };
+      if (isItemLimited(mItem, now)) {
+        return buildGenericLimitResult(providerId, providerName, rec, mItem, now, 'model');
+      }
+      if (rec.rateLimited !== true) return null;
+    }
+  }
+
+  if (rec.rateLimited === true) {
+    const resetsAt = rec.estimate?.freesAt || rec.resetsAt || null;
+    const resetMs = parseResetMs(resetsAt);
+    if (resetMs === null || resetMs > now) {
+      return buildGenericLimitResult(
+        providerId,
+        providerName,
+        rec,
+        {
+          kind: rec.kind || 'rate_limit',
+          label: rec.estimate?.model || rec.label || null,
+          percent: rec.estimate?.percent ?? 100,
+          resetsAt,
+          rateLimited: true,
+        },
+        now,
+        'rate_limit',
+      );
+    }
+  }
+
+  if (rec.estimate && typeof rec.estimate === 'object' && rec.partialRateLimited !== true) {
+    const estResetsAt = rec.estimate.freesAt || rec.estimate.resetsAt || null;
+    const estItem = {
+      kind: 'estimate',
+      label: rec.estimate.model || null,
+      percent: rec.estimate.percent,
+      resetsAt: estResetsAt,
+    };
+    if (isWindowLimited(estItem, now)) {
+      return buildGenericLimitResult(providerId, providerName, rec, estItem, now, 'estimate');
+    }
   }
 
   if (isWindowLimited(rec, now)) {
-    return {
-      limited: true,
-      provider: providerId,
-      providerName,
-      kind: rec.kind || 'limit',
-      groupLabel: rec.label || null,
-      percent: Number(rec.percent),
-      resetsAt: rec.resetsAt || null,
-      remainingMs: remainingFor(rec.resetsAt, now),
-      stale: Boolean(rec.stale),
-      ...(rec.reason ? { reason: rec.reason } : {}),
-    };
+    return buildGenericLimitResult(providerId, providerName, rec, rec, now, 'limit');
   }
 
   return null;
@@ -370,7 +484,7 @@ export function getProviderPickerLimit(usage, providerId, providersData, now = D
     if (balLimit) return balLimit;
   }
 
-  return evalGenericProvider(providerId, usage, { provider: providerId }, prov, providerName, now);
+  return evalGenericProvider(providerId, usage, { provider: providerId }, prov, providerName, now, { pickerOnly: true });
 }
 
 function sameCalendarDay(a, b) {
