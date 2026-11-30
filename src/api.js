@@ -245,6 +245,20 @@ export const bridge = {
   trace: (id) => api('GET', '/bridge/traces/' + encodeURIComponent(id), undefined, {}),
   clearTraces: () => del('/bridge/traces'),
   tracesEventsUrl: () => '/api/bridge/traces/events',
+  // Projects (Claude Code style) — live endpoints skip localCache via {}.
+  projects: () => get('/bridge/projects'),
+  project: (id) => get('/bridge/projects/' + encodeURIComponent(id)),
+  addProject: (b) => post('/bridge/projects', b),
+  patchProject: (id, b) => patch('/bridge/projects/' + encodeURIComponent(id), b),
+  deleteProject: (id, deleteFiles) => del('/bridge/projects/' + encodeURIComponent(id) + (deleteFiles ? '?deleteFiles=1' : '')),
+  projectGitStatus: (id) => api('GET', '/bridge/projects/' + encodeURIComponent(id) + '/git-status', undefined, {}),
+  syncProject: (id, b) => post('/bridge/projects/' + encodeURIComponent(id) + '/sync', b || {}),
+  projectEnvs: (id) => api('GET', '/bridge/projects/' + encodeURIComponent(id) + '/env', undefined, {}),
+  setProjectEnv: (id, b) => put('/bridge/projects/' + encodeURIComponent(id) + '/env', b),
+  deleteProjectEnv: (id, key) => del('/bridge/projects/' + encodeURIComponent(id) + '/env/' + encodeURIComponent(key)),
+  importProjectEnv: (id, content, replace = false) => post('/bridge/projects/' + encodeURIComponent(id) + '/env/import', { content, replace }),
+  githubRepos: (refresh = false) => api('GET', '/bridge/projects/github/repos' + (refresh ? '?refresh=1' : ''), undefined, {}),
+  workspaceDirs: () => api('GET', '/bridge/projects/workspace-dirs', undefined, {}),
 };
 
 export const voiceWsUrl = bridge.voiceWsUrl;

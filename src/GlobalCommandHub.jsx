@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, BarChart3, Bot, Brain, CalendarClock, Check, CheckSquare, Clock, FileCode2, FolderArchive, Gauge, GitBranch, GitFork, Inbox, KeyRound, LayoutDashboard, Mail, MessageSquare, Monitor, Pencil, PhoneCall, Plug, Plus, ScrollText, Search, Send, Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import { Activity, BarChart3, Bot, Brain, CalendarClock, Check, CheckSquare, Clock, FileCode2, FolderArchive, FolderGit2, Gauge, GitBranch, GitFork, Inbox, KeyRound, LayoutDashboard, Mail, MessageSquare, Monitor, Pencil, PhoneCall, Plug, Plus, ScrollText, Search, Send, Sparkles, Trash2, Wand2, X } from 'lucide-react';
 import { bridge } from './api.js';
 import { useI18n } from './i18n.jsx';
 import { Badge, Btn, ErrorBox, Field, IconButton, Modal, useAction, useFmt, useLoad, useToast } from './ui.jsx';
+import { matchesProjectQuery, projectBranch, projectRepoFullName } from './lib/projects.js';
 
 const PALETTE_PAGES = [
   { id: 'command', icon: LayoutDashboard, kw: 'inicio home centro bots resumo dashboard fluxo ao vivo traces grafo waterfall spans' },
   { id: 'chat', icon: MessageSquare, kw: 'chat conversa mensagem whatsapp' },
+  { id: 'projects', icon: FolderGit2, kw: 'projetos projects repo github codigo workspace env variaveis git branch' },
   { id: 'calls', icon: PhoneCall, kw: 'ligacoes chamadas telefone whatsapp voz discador wacalls' },
   { id: 'board', icon: CheckSquare, kw: 'board tarefas kanban tickets pendencias' },
   { id: 'schedules', icon: CalendarClock, kw: 'agendamentos rotinas cron webhook watch horario' },
@@ -29,14 +31,16 @@ const PALETTE_PAGES = [
 
 const QUICK_ACTIONS = [
   { id: 'new-chat', label: 'Nova conversa', sub: 'Abrir o chat e iniciar uma sessão', icon: MessageSquare, page: 'chat', event: 'acp:new-chat' },
+  { id: 'new-project', label: 'Novo projeto', sub: 'Criar workspace com repo GitHub ou pasta local', icon: FolderGit2, page: 'projects', event: 'acp:new-project' },
   { id: 'live-flow', label: 'Fluxo ao Vivo (Traces)', sub: 'Grafo de execução, delegações, tools e waterfall', icon: GitFork, page: 'command', hash: '#/command/flow' },
   { id: 'new-ticket', label: 'Nova tarefa', sub: 'Criar card no Board de tarefas', icon: CheckSquare, page: 'board', event: 'acp:new-ticket' },
   { id: 'new-schedule', label: 'Nova rotina', sub: 'Agendar tarefa automática ou webhook', icon: CalendarClock, page: 'schedules', event: 'acp:new-schedule' },
 ];
 
-const DEFAULT_PALETTE_IDS = ['command', 'chat', 'board', 'schedules', 'dashboards', 'envs', 'status'];
+const DEFAULT_PALETTE_IDS = ['command', 'chat', 'projects', 'board', 'schedules', 'dashboards', 'envs', 'status'];
 
 const GROUP_META = [
+  ['projects', 'Projetos', FolderGit2, 'projects'],
   ['chats', 'Conversas', MessageSquare, 'chat'],
   ['tickets', 'Tarefas (Board)', CheckSquare, 'board'],
   ['pages', 'Páginas / Mini-Apps', FileCode2, 'dashboards'],
@@ -54,6 +58,7 @@ export function GlobalSearchModal({ onClose, go }) {
   const [res, setRes] = useState(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const projectsL = useLoad(() => bridge.projects(), [], { cacheKey: '/bridge/projects' });
   const bgRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -112,6 +117,11 @@ export function GlobalSearchModal({ onClose, go }) {
       try { localStorage.setItem('acp_chat_open', item.id); } catch {}
       window.dispatchEvent(new CustomEvent('acp:open-chat', { detail: { chatId: item.id } }));
     }
+    if (pageId === 'projects' && item?.id) {
+      window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { hash: '#/projects/' + encodeURIComponent(item.id) } }));
+      onClose();
+      return;
+    }
     if (pageId === 'dashboards' && item?.id) {
       // hashchange → App navega até a aba e Dashboards abre o visualizador da Página
       window.location.hash = '#/dashboards/' + encodeURIComponent(item.id);
@@ -144,6 +154,26 @@ export function GlobalSearchModal({ onClose, go }) {
   const matchedActions = norm
     ? QUICK_ACTIONS.filter((a) => a.label.toLowerCase().includes(norm) || a.sub.toLowerCase().includes(norm))
     : QUICK_ACTIONS;
+  const matchedProjects = norm
+    ? (projectsL.data || []).filter((p) => matchesProjectQuery(p, norm)).slice(0, 8)
+    : [];
+  const mergedGroups = res?.groups ? { ...res.groups } : {};
+  if (matchedProjects.length) {
+    const existing = mergedGroups.projects || [];
+    const seenIds = new Set(existing.map((x) => x.id));
+    mergedGroups.projects = [
+      ...existing,
+      ...matchedProjects
+        .filter((p) => !seenIds.has(p.id))
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          description: [projectRepoFullName(p), projectBranch(p), p.description || p.workdirRel].filter(Boolean).join(' · '),
+          status: p.archived ? t('proj.archived') : '',
+        })),
+    ];
+  }
+  const hasGroupResults = GROUP_META.some(([key]) => (mergedGroups[key] || []).length > 0);
 
   return createPortal(
     <div
@@ -241,13 +271,13 @@ export function GlobalSearchModal({ onClose, go }) {
             </div>
           )}
           {loading && <p className="muted small gsearch-status">Buscando em todas as fontes…</p>}
-          {res && !loading && res.total === 0 && !matchedPages.length && !matchedActions.length && (
+          {res && !loading && !hasGroupResults && !matchedPages.length && !matchedActions.length && (
             <p className="muted gsearch-empty">Nenhum resultado para "{res.query}".</p>
           )}
-          {res && res.total > 0 && (
+          {hasGroupResults && (
             <div className="gsearch-results">
               {GROUP_META.map(([key, label, Icon, pageId]) => {
-                const items = res.groups?.[key] || [];
+                const items = mergedGroups[key] || [];
                 if (!items.length) return null;
                 return (
                   <div key={key} className="gsearch-group">

@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, Clock, Copy, ChevronLeft, Ellipsis, Flag, GitBranch, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, ChevronRight, Clock, Copy, ChevronLeft, Ellipsis, Flag, FolderGit2, GitBranch, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
 import { bridge, localCache } from '../api.js';
 import { store, useI18n, useT } from '../i18n.jsx';
 import { MAX_FILE, MessageFiles, PendingFiles, RecordingTimer, SpeakButton, canRecord, hasTTS, pickAudioMime, prepareCallAudio, readAsBase64, setAudioSession, setCallAudioMode, speak, speakAndWait, stopSpeaking, unlockSpeech, useRecorder } from './chatMedia.jsx';
@@ -16,6 +16,8 @@ import { ProvIcon, ProvMark } from '../ProvIcon.jsx';
 import { Disclosure, LongPressButton, openContextMenu, useLongPress, useScreen } from '../native.jsx';
 import { openDocument, openImage } from '../viewer.jsx';
 import ChannelMark from '../components/ChannelMark.jsx';
+import { MoveToProjectSheet, ProjectContextSheet, ProjectFormModal, ProjectTile } from '../components/ProjectParts.jsx';
+import { PROJ_COLLAPSED_KEY, groupChatsByProject, projectBranch, projectRepoFullName } from '../lib/projects.js';
 import { channelLabel, chatActivity, chatChannel, isLiveSession, isSessionLocked, linkedChannels, matchesChannel, sessionNotice } from '../lib/chatChannel.js';
 import { formatResetInfo, getProviderLimitStatus, getProviderPickerLimit, isBridgeControlCommand } from '../providerLimits.js';
 
@@ -1684,6 +1686,28 @@ export default function Chat({ openMore, me }) {
   const activityL = useLoad(() => bridge.activity(), [], { interval: 15000, cacheKey: '/bridge/activity' });
   const compSt = useLoad(() => bridge.computerStatus(), [], { interval: 15000, cacheKey: '/bridge/computer/status' });
   const settingsL = useLoad(() => bridge.getSettings(), [], { interval: 60000, cacheKey: '/bridge/settings' });
+  const projectsL = useLoad(() => bridge.projects(), [], { interval: 30000, cacheKey: '/bridge/projects' });
+  const projectsById = useMemo(() => Object.fromEntries((projectsL.data || []).map((p) => [p.id, p])), [projectsL.data]);
+  const [projCollapsed, setProjCollapsed] = useState(() => {
+    try { return JSON.parse(store.get(PROJ_COLLAPSED_KEY) || '{}') || {}; }
+    catch { return {}; }
+  });
+  const [projSheetOpen, setProjSheetOpen] = useState(false);
+  const [moveChat, setMoveChat] = useState(null);
+  const [projForm, setProjForm] = useState(null);
+  const toggleProjGroup = (gid) => {
+    haptic(6);
+    setProjCollapsed((cur) => {
+      const next = { ...cur, [gid]: !cur[gid] };
+      store.set(PROJ_COLLAPSED_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+  useEffect(() => {
+    const onProjChanged = () => { projectsL.reload(true); chats.reload(true); };
+    window.addEventListener('acp:projects-changed', onProjChanged);
+    return () => window.removeEventListener('acp:projects-changed', onProjChanged);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const botsById = useMemo(() => Object.fromEntries((botsL.data || []).map((b) => [b.id, b])), [botsL.data]);
   const [listTab, setListTab] = useState('chats');
   const [showArchived, setShowArchived] = useState(false);
@@ -2154,12 +2178,14 @@ export default function Chat({ openMore, me }) {
   };
   useEffect(() => () => cancelAnimationFrame(scrollRaf.current), []);
 
-  const newChat = async () => {
+  const newChat = async (projectId = '') => {
     try {
-      const c = await bridge.newWeb({});
+      const pid = typeof projectId === 'string' ? projectId : '';
+      const c = await bridge.newWeb(pid ? { projectId: pid } : {});
       emptyDraftChats.current.add(c.id);
       saveEmptyDrafts();
       await chats.reload(true);
+      if (pid) projectsL.reload(true);
       select(c.id);
       setTimeout(() => inputRef.current?.focus(), 50);
     } catch (e) { toast(e.message, 'err'); }
@@ -2322,6 +2348,40 @@ export default function Chat({ openMore, me }) {
   const sessNote = sessionNotice(sessChat);
   const lockHint = isSessionLocked(sessChat) ? t('chat.liveLockHint', { c: channelLabel(chatChannel(sessChat)) }) : '';
   const activeBot = botsById[info?.bot || 'default'] || botsById.default || (botsL.data || []).find((b) => b.isDefault) || null;
+  const activeProject = useMemo(() => {
+    const pid = sessChat?.projectId || info?.projectId || '';
+    if (!pid) return null;
+    const summary = sessChat?.project || info?.project || null;
+    const full = projectsById[pid] || null;
+    if (full && summary) return { ...summary, ...full };
+    return full || summary;
+  }, [sessChat, info, projectsById]);
+  const activeBranch = projectBranch(activeProject);
+  // Always auto-expand the active conversation's project group in the sidebar.
+  useEffect(() => {
+    const gid = (sessChat?.projectId || info?.projectId) || '__general__';
+    if (!gid) return;
+    setProjCollapsed((cur) => {
+      if (!cur[gid]) return cur;
+      const next = { ...cur, [gid]: false };
+      store.set(PROJ_COLLAPSED_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, [sessChat?.projectId, info?.projectId, current]);
+
+  const moveChatToProject = async (targetChat, nextProjectId, projectObj) => {
+    if (!targetChat?.id) return;
+    try {
+      const updated = await bridge.patchChat(targetChat.id, { projectId: nextProjectId || '' });
+      if (targetChat.id === current) setChatInfo(updated);
+      chats.reload(true);
+      projectsL.reload(true);
+      haptic(8);
+      toast(nextProjectId && projectObj ? t('proj.movedToast', { n: projectObj.name }) : t('proj.unlinkedToast'));
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  };
 
   const ml = modelLabel(info, providers.data);
   const activeLimit = useMemo(
@@ -2408,40 +2468,84 @@ export default function Chat({ openMore, me }) {
     try { await bridge.patchChat(c.id, { archived: !c.archived }); chats.reload(true); } catch (e) { toast(e.message, 'err'); }
   };
   // the drawer list (dozens of rows with icons) only depends on these: keep it out of every keystroke/stream render
-  const chatRows = useMemo(() => filteredChats.map((c) => (
-              <SwipeChatRow
-                key={c.id}
-                isOpen={swipedId === c.id}
-                onOpen={() => setSwipedId(c.id)}
-                onClose={() => setSwipedId((s) => (s === c.id ? null : s))}
-                onRename={() => setRenaming({ id: c.id, title: c.title })}
-                onDelete={() => remove(c.id)}
-                className={'chat-item-row' + (c.id === current ? ' active' : '') + (c.unread && c.id !== current ? ' unread' : '')}
-              >
-                <LongPressButton className={'chat-item' + (c.id === current ? ' active' : '')} onClick={() => { if (swipedId === c.id) { setSwipedId(null); return; } select(c.id); }}
-                  onLongPress={(rect) => openContextMenu({ rect, title: c.title, items: [
-                    { icon: Pin, label: c.pinned ? t('chat.unpin') : t('chat.pin'), onClick: () => togglePin(c) },
-                    { icon: Pencil, label: t('chat.rename'), onClick: () => setRenaming({ id: c.id, title: c.title }) },
-                    { icon: Archive, label: c.archived ? t('chat.unarchive') : t('chat.archive'), onClick: () => toggleArchive(c) },
-                    { icon: Trash2, label: t('chat.delete'), danger: true, onClick: () => remove(c.id) },
-                  ] })}>
-                  <span className="chat-title">
-                    {c.running ? <span className="spin" /> : c.pinned ? <Pin size={14} strokeWidth={2} /> : chatChannel(c) !== 'web' ? <ChannelMark chat={c} size={18} /> : <MessageCircle size={18} strokeWidth={1.7} />}
-                    <span className="ellipsis">{c.title}</span>
-                    {isLiveSession(c) && <span className="live-badge" title={channelLabel(chatChannel(c)) + ' · ' + t('chat.live')}>{t('chat.live')}</span>}
-                    {c.pendingPrompt && <span className="nav-dot err" title={t('prp.pending')} />}
-                    {!c.pendingPrompt && c.unread && c.id !== current && <span className="nav-dot warn" title={t('chat.unread')} />}
-                  </span>
-                  <small>{chatChannel(c) !== 'web' && (c.running || c.pinned) ? <><ChannelMark chat={c} size={12} /> </> : ''}{c.bot && c.bot !== 'default' && botsById[c.bot] ? <><BotAvatar bot={botsById[c.bot]} size={14} /> {botsById[c.bot].name} · </> : ''}<ProvMark id={c.provider} size={12} /> · {t('chat.msgs', { n: c.totals.runs })} · {f.ago(chatActivity(c))}</small>
-                </LongPressButton>
-                <div className="chat-item-actions">
-                  <IconButton icon={Pin} size={13} className={'ghost bare' + (c.pinned ? ' on' : '')} label={c.pinned ? t('chat.unpin') : t('chat.pin')} onClick={(e) => { e.stopPropagation(); togglePin(c); }} />
-                  <IconButton icon={Archive} size={13} className="ghost bare" label={c.archived ? t('chat.unarchive') : t('chat.archive')} onClick={(e) => { e.stopPropagation(); toggleArchive(c); }} />
-                  <IconButton icon={Pencil} size={13} className="ghost bare" label={t('chat.rename')} onClick={(e) => { e.stopPropagation(); setRenaming({ id: c.id, title: c.title }); }} />
-                  <IconButton icon={Trash2} size={13} className="ghost bare danger-text" label={t('chat.delete')} onClick={(e) => { e.stopPropagation(); remove(c.id); }} />
-                </div>
-              </SwipeChatRow>
-            )), [filteredChats, swipedId, current, botsById, t]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chatGroups = useMemo(
+    () => groupChatsByProject(filteredChats, projectsL.data || [], { searching: Boolean(chatSearch.trim()), showArchived }),
+    [filteredChats, projectsL.data, chatSearch, showArchived],
+  );
+  const renderChatRow = (c) => (
+    <SwipeChatRow
+      key={c.id}
+      isOpen={swipedId === c.id}
+      onOpen={() => setSwipedId(c.id)}
+      onClose={() => setSwipedId((s) => (s === c.id ? null : s))}
+      onRename={() => setRenaming({ id: c.id, title: c.title })}
+      onDelete={() => remove(c.id)}
+      className={'chat-item-row' + (c.id === current ? ' active' : '') + (c.unread && c.id !== current ? ' unread' : '')}
+    >
+      <LongPressButton className={'chat-item' + (c.id === current ? ' active' : '')} onClick={() => { if (swipedId === c.id) { setSwipedId(null); return; } select(c.id); }}
+        onLongPress={(rect) => openContextMenu({ rect, title: c.title, items: [
+          { icon: Pin, label: c.pinned ? t('chat.unpin') : t('chat.pin'), onClick: () => togglePin(c) },
+          { icon: FolderGit2, label: t('proj.moveToProject'), onClick: () => setMoveChat(c) },
+          { icon: Pencil, label: t('chat.rename'), onClick: () => setRenaming({ id: c.id, title: c.title }) },
+          { icon: Archive, label: c.archived ? t('chat.unarchive') : t('chat.archive'), onClick: () => toggleArchive(c) },
+          { icon: Trash2, label: t('chat.delete'), danger: true, onClick: () => remove(c.id) },
+        ] })}>
+        <span className="chat-title">
+          {c.running ? <span className="spin" /> : c.pinned ? <Pin size={14} strokeWidth={2} /> : chatChannel(c) !== 'web' ? <ChannelMark chat={c} size={18} /> : <MessageCircle size={18} strokeWidth={1.7} />}
+          <span className="ellipsis">{c.title}</span>
+          {isLiveSession(c) && <span className="live-badge" title={channelLabel(chatChannel(c)) + ' · ' + t('chat.live')}>{t('chat.live')}</span>}
+          {c.pendingPrompt && <span className="nav-dot err" title={t('prp.pending')} />}
+          {!c.pendingPrompt && c.unread && c.id !== current && <span className="nav-dot warn" title={t('chat.unread')} />}
+        </span>
+        <small>{chatChannel(c) !== 'web' && (c.running || c.pinned) ? <><ChannelMark chat={c} size={12} /> </> : ''}{c.bot && c.bot !== 'default' && botsById[c.bot] ? <><BotAvatar bot={botsById[c.bot]} size={14} /> {botsById[c.bot].name} · </> : ''}<ProvMark id={c.provider} size={12} /> · {t('chat.msgs', { n: c.totals.runs })} · {f.ago(chatActivity(c))}</small>
+      </LongPressButton>
+      <div className="chat-item-actions">
+        <IconButton icon={FolderGit2} size={13} className="ghost bare" label={t('proj.moveToProject')} onClick={(e) => { e.stopPropagation(); setMoveChat(c); }} />
+        <IconButton icon={Pin} size={13} className={'ghost bare' + (c.pinned ? ' on' : '')} label={c.pinned ? t('chat.unpin') : t('chat.pin')} onClick={(e) => { e.stopPropagation(); togglePin(c); }} />
+        <IconButton icon={Archive} size={13} className="ghost bare" label={c.archived ? t('chat.unarchive') : t('chat.archive')} onClick={(e) => { e.stopPropagation(); toggleArchive(c); }} />
+        <IconButton icon={Pencil} size={13} className="ghost bare" label={t('chat.rename')} onClick={(e) => { e.stopPropagation(); setRenaming({ id: c.id, title: c.title }); }} />
+        <IconButton icon={Trash2} size={13} className="ghost bare danger-text" label={t('chat.delete')} onClick={(e) => { e.stopPropagation(); remove(c.id); }} />
+      </div>
+    </SwipeChatRow>
+  );
+  const hasAnyProjects = (projectsL.data || []).some((p) => !p.archived) || chatGroups.some((g) => g.project);
+  const chatRows = useMemo(() => {
+    if (!hasAnyProjects) return filteredChats.map(renderChatRow);
+    return chatGroups.map((g) => {
+      const open = !projCollapsed[g.id];
+      return (
+        <div key={g.id} className="proj-group">
+          <div className="proj-group-h">
+            <button
+              type="button"
+              className="proj-group-toggle"
+              aria-expanded={open}
+              onClick={() => toggleProjGroup(g.id)}
+            >
+              <ChevronRight size={14} className={'proj-group-chev' + (open ? ' open' : '')} aria-hidden />
+              {g.project ? <ProjectTile project={g.project} size={20} /> : <MessageCircle size={15} className="muted" aria-hidden />}
+              <span className="ellipsis">{g.project ? g.project.name : t('proj.general')}</span>
+              <small className="muted">{g.chats.length}</small>
+            </button>
+            {g.project && (
+              <IconButton
+                icon={Plus}
+                size={15}
+                className="ghost bare small proj-group-add"
+                label={t('proj.newChatIn')}
+                onClick={(e) => { e.stopPropagation(); newChat(g.project.id); }}
+              />
+            )}
+          </div>
+          {open && (
+            <div className="proj-group-list">
+              {g.chats.map(renderChatRow)}
+            </div>
+          )}
+        </div>
+      );
+    });
+  }, [hasAnyProjects, chatGroups, filteredChats, projCollapsed, swipedId, current, botsById, t]); // eslint-disable-line react-hooks/exhaustive-deps
   const clearAllChats = async () => {
     if (!webChats.length) return;
     if (!(await confirm(t('chat.clearAll'), t('chat.clearAllQ', { n: webChats.length }), t('common.delete')))) return;
@@ -2494,7 +2598,27 @@ export default function Chat({ openMore, me }) {
             )}
             <ErrorBox error={chats.error} onRetry={() => chats.reload()} />
             {chatRows}
-            {!chats.loading && !filteredChats.length && <p className="muted small">{t('chat.none')}</p>}
+            {!chats.loading && !filteredChats.length && !hasAnyProjects && <p className="muted small">{t('chat.none')}</p>}
+            <div className="row proj-sidebar-foot">
+              <button
+                type="button"
+                className="ghost small grow proj-manage-btn"
+                onClick={() => {
+                  setShowList(false);
+                  window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { hash: '#/projects' } }));
+                }}
+              >
+                <FolderGit2 size={14} />
+                <span className="ellipsis">{t('proj.manageProjects')}</span>
+              </button>
+              <IconButton
+                icon={Plus}
+                size={14}
+                className="ghost small"
+                label={t('proj.new')}
+                onClick={() => { setShowList(false); setProjForm({ initial: {} }); }}
+              />
+            </div>
             {(archivedCount > 0 || showArchived) && (
               <button type="button" className="ghost small block" style={{ marginTop: 6 }} onClick={() => setShowArchived((x) => !x)}>
                 <Archive size={13} /> {showArchived ? t('chat.backToChats') : t('chat.showArchived', { n: archivedCount })}
@@ -2542,6 +2666,36 @@ export default function Chat({ openMore, me }) {
           <IconButton icon={listHidden ? PanelLeftOpen : PanelLeftClose} className="ghost bare only-desktop list-toggle" label={(listHidden ? t('chat.showList') : t('chat.hideList')) + ' (⌘/Ctrl+B)'} aria-controls="chat-list" aria-expanded={!listHidden} onClick={toggleListHidden} />
           {listHidden && <IconButton icon={SquarePen} className="ghost bare only-desktop list-toggle" label={t('chat.new')} onClick={newChat} />}
           <div className="chat-head-title">{sessNote && <ChannelMark channel={sessNote.channel} size={14} />}{info ? info.title : t('chat.new')}</div>
+          {info && activeProject && (
+            <button
+              type="button"
+              className="proj-pill press"
+              onClick={() => setProjSheetOpen(true)}
+              aria-label={activeProject.name}
+              title={activeProject.name + (activeBranch ? ' · ' + activeBranch : '')}
+            >
+              <ProjectTile project={activeProject} size={18} className="proj-pill-tile" />
+              <span className="proj-pill-name ellipsis">{activeProject.name}</span>
+              {activeBranch && (
+                <span className="proj-pill-branch mono">
+                  <GitBranch size={12} />
+                  <span className="ellipsis">{activeBranch}</span>
+                </span>
+              )}
+              {(activeProject.envCount || 0) > 0 && (
+                <span className="proj-pill-env only-desktop">
+                  <Lock size={11} />
+                  <span>{activeProject.envCount}</span>
+                </span>
+              )}
+              {activeProject.exists === false && <span className="nav-dot err" aria-label={t('proj.gitErr')} />}
+            </button>
+          )}
+          {info && !activeProject && (
+            <button type="button" className="ghost small only-desktop proj-add-btn" onClick={() => setMoveChat(info)}>
+              <Plus size={13} /> {t('proj.addProjectShort')}
+            </button>
+          )}
           <div className="head-capsule only-mobile">
             {info && <IconButton icon={Phone} className="ghost" label="Ligação de voz ao vivo" onClick={openLiveVoiceCall} />}
             <IconButton icon={SquarePen} className="ghost" label={t('chat.new')} onClick={newChat} />
@@ -2597,16 +2751,33 @@ export default function Chat({ openMore, me }) {
           <ErrorBox error={loadErr} />
           {!messages.length && !live && (
             <div className="chat-empty">
-              {activeBot
-                ? <BotAvatar bot={activeBot} size={64} className="chat-empty-avatar" />
-                : <div className="hero-ic"><Bot size={28} /></div>}
-              <h2>{t('chat.emptyTitle')}</h2>
-              <p className="muted">{t('chat.emptyText')}</p>
-              <div className="suggest">
-                {['chat.s1', 'chat.s2', 'chat.s3'].map((k) => (
-                  <button key={k} className="ghost" onClick={() => { setText(t(k)); inputRef.current?.focus(); }}>{t(k)}</button>
-                ))}
-              </div>
+              {activeProject ? (
+                <>
+                  <ProjectTile project={activeProject} size={64} className="chat-empty-avatar" />
+                  <h2>{activeProject.name}</h2>
+                  <p className="muted">
+                    {activeProject.description || projectRepoFullName(activeProject) || activeProject.workdirRel || t('chat.emptyText')}
+                  </p>
+                  <div className="suggest">
+                    {['proj.s1', 'proj.s2', 'proj.s3'].map((k) => (
+                      <button key={k} className="ghost" onClick={() => { setText(t(k)); inputRef.current?.focus(); }}>{t(k)}</button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {activeBot
+                    ? <BotAvatar bot={activeBot} size={64} className="chat-empty-avatar" />
+                    : <div className="hero-ic"><Bot size={28} /></div>}
+                  <h2>{t('chat.emptyTitle')}</h2>
+                  <p className="muted">{t('chat.emptyText')}</p>
+                  <div className="suggest">
+                    {['chat.s1', 'chat.s2', 'chat.s3'].map((k) => (
+                      <button key={k} className="ghost" onClick={() => { setText(t(k)); inputRef.current?.focus(); }}>{t(k)}</button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
           {msgSearch && !shownMessages.length && messages.length > 0 && <p className="muted small" style={{ textAlign: 'center', marginTop: 24 }}>{t('chat.noMatches')}</p>}
@@ -2818,6 +2989,13 @@ export default function Chat({ openMore, me }) {
             </button>
           </div>
           <div className="group">
+            <button className="group-row press" onClick={() => { setShowOpts(false); activeProject ? setProjSheetOpen(true) : setMoveChat(info); }}>
+              <span className="row-ic ic-projects"><FolderGit2 size={17} /></span>
+              <span className="grow">
+                <b>{activeProject ? activeProject.name : t('proj.moveToProject')}</b>
+                <small className="muted">{activeProject ? (projectRepoFullName(activeProject) || activeProject.workdirRel || t('nav.projects')) : t('proj.generalNoProject')}</small>
+              </span>
+            </button>
             <button className="group-row press" onClick={() => { setShowOpts(false); setShowMsgSearch(true); }}>
               <span className="row-ic ic-chat"><Search size={17} /></span>
               <span className="grow"><b>{t('chat.searchMsgs')}</b></span>
@@ -2885,6 +3063,36 @@ export default function Chat({ openMore, me }) {
       )}
       {newTaskOpen && current && (
         <ParallelTaskModal chatId={current} bots={botsL.data} onClose={() => setNewTaskOpen(false)} onStarted={() => chatTasks.reload(true)} />
+      )}
+      {projSheetOpen && activeProject && info && (
+        <ProjectContextSheet
+          project={activeProject}
+          chat={info}
+          onClose={() => setProjSheetOpen(false)}
+          onSwitchProject={() => setMoveChat(info)}
+          onUnlink={() => moveChatToProject(info, '', null)}
+          onOpenEdit={(p, section) => setProjForm({ initial: p, section })}
+          onProjectUpdated={() => { projectsL.reload(true); chats.reload(true); }}
+        />
+      )}
+      {moveChat && (
+        <MoveToProjectSheet
+          chat={moveChat}
+          projects={projectsL.data || []}
+          currentProjectId={moveChat.projectId || ''}
+          onSelect={(pid, p) => moveChatToProject(moveChat, pid, p)}
+          onClose={() => setMoveChat(null)}
+        />
+      )}
+      {projForm && (
+        <ProjectFormModal
+          initial={projForm.initial}
+          initialSection={projForm.section}
+          bots={botsL.data}
+          providers={providers.data}
+          onClose={() => setProjForm(null)}
+          onSaved={() => { projectsL.reload(true); chats.reload(true); }}
+        />
       )}
       {correctMsg && (
         <Modal title="Corrigir comportamento do bot" onClose={() => setCorrectMsg(null)}>

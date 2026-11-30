@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, BarChart3, Bell, BellRing, Bot, Brain, CalendarClock, CheckSquare, ChevronLeft, ChevronRight, Download, FileCode2, FolderArchive, Gauge, GitBranch, Inbox, LayoutDashboard, KeyRound, Languages, LayoutGrid, LogOut, MessageSquare, Monitor, Moon, PanelBottom, PhoneCall, Plug, RefreshCw, ScrollText, Search, Send, Sparkles, SquareTerminal, Sun, UserRound, Wand2, WifiOff } from 'lucide-react';
+import { Activity, BarChart3, Bell, BellRing, Bot, Brain, CalendarClock, CheckSquare, ChevronLeft, ChevronRight, Download, FileCode2, FolderArchive, FolderGit2, Gauge, GitBranch, Inbox, LayoutDashboard, KeyRound, Languages, LayoutGrid, LogOut, MessageSquare, Monitor, Moon, PanelBottom, PhoneCall, Plug, RefreshCw, ScrollText, Search, Send, Sparkles, SquareTerminal, Sun, UserRound, Wand2, WifiOff } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { api, bridge, prefs, setUnauthorizedHandler } from './api.js';
 import { DEFAULT_DOCK, DockSettingsModal, isSameList, normalizeDock } from './DockSettings.jsx';
@@ -14,6 +14,7 @@ import { WaCallsProvider, useWaCalls } from './lib/wacalls.jsx';
 import WaCallsGlobalOverlay from './components/WaCallsGlobal.jsx';
 import Login from './pages/Login.jsx';
 import Chat from './pages/Chat.jsx';
+import Projects from './pages/Projects.jsx';
 import Calls from './pages/Calls.jsx';
 import Bots from './pages/Bots.jsx';
 import Computer from './pages/Computer.jsx';
@@ -38,6 +39,7 @@ const PAGE_GROUPS = ['work', 'auto', 'knowledge', 'system'];
 const PAGES = [
   { id: 'command', group: 'work', icon: LayoutDashboard, el: Command },
   { id: 'chat', group: 'work', icon: MessageSquare, el: Chat },
+  { id: 'projects', group: 'work', icon: FolderGit2, el: Projects },
   { id: 'calls', group: 'work', icon: PhoneCall, el: Calls },
   { id: 'board', group: 'work', icon: CheckSquare, el: Board },
   { id: 'bots', group: 'work', icon: Bot, el: Bots },
