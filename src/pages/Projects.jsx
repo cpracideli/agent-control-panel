@@ -262,17 +262,14 @@ export default function Projects() {
   // Deep link #/projects/:id + quick action event acp:new-project + sync on external change
   useEffect(() => {
     const syncHash = () => {
-      const id = hashProjectId();
-      if (id) setDetailId(id);
+      // Pages stay mounted (keep-alive) and the modal is a portal: leaving #/projects must close it.
+      setDetailId(hashProjectId());
     };
     const onNew = () => setFormState({ initial: {} });
     const onChanged = () => projectsL.reload(true);
     const onNav = (e) => {
       const h = e?.detail?.hash;
-      if (h) {
-        const id = hashProjectId(h);
-        if (id) setDetailId(id);
-      }
+      if (h) setDetailId(hashProjectId(h));
     };
     window.addEventListener('hashchange', syncHash);
     window.addEventListener('acp:new-project', onNew);
