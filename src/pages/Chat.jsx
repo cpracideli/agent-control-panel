@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -273,7 +273,16 @@ function CallRoundBtn({ icon: Icon, label, on, danger, disabled, onClick, big })
   );
 }
 
-function CallScreen({ bot, botName, kicker, status, sub, started, level = 0, visual = 'idle', entries, banner, actions, controls, typed, setTyped, onSubmitTyped, typedDisabled }) {
+// Level meter pulse: shared by the React-rendered prop path and the imperative (ref) path used by the
+// realtime call, which repaints the pulse at most once per frame without re-rendering the call screen.
+function paintCallPulse(el, level) {
+  if (!el) return;
+  const l = Math.max(0, Math.min(1, level || 0));
+  el.style.transform = `scale(${(1 + l * 0.35).toFixed(3)})`;
+  el.style.opacity = String(l > 0.04 ? Math.min(0.75, 0.25 + l) : 0);
+}
+
+function CallScreen({ bot, botName, kicker, status, sub, started, level = 0, pulseRef, visual = 'idle', entries, banner, actions, controls, typed, setTyped, onSubmitTyped, typedDisabled }) {
   const listRef = useRef(null);
   const [showKeys, setShowKeys] = useState(false);
   useEffect(() => { const el = listRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); }, [entries]);
@@ -285,7 +294,9 @@ function CallScreen({ bot, botName, kicker, status, sub, started, level = 0, vis
       </div>
       <div className="call-hero">
         <div className={'call-avatar-wrap ' + visual}>
-          <span className="call-pulse" style={{ transform: `scale(${ring.toFixed(3)})`, opacity: level > 0.04 ? Math.min(0.75, 0.25 + level) : 0 }} aria-hidden />
+          {pulseRef
+            ? <span ref={pulseRef} className="call-pulse" style={{ opacity: 0 }} aria-hidden />
+            : <span className="call-pulse" style={{ transform: `scale(${ring.toFixed(3)})`, opacity: level > 0.04 ? Math.min(0.75, 0.25 + level) : 0 }} aria-hidden />}
           <span className="call-halo" aria-hidden />
           <BotAvatar bot={bot} size={132} className="call-avatar" />
         </div>
@@ -326,8 +337,22 @@ function RealtimeVoiceCall({ chatId, botId, bot, botName, lang, statusInfo, onSw
   const [callState, setCallState] = useState('connecting'); // connecting | listening | speaking | muted | error
   const [muted, setMuted] = useState(false);
   const [lowVol, setLowVol] = useState(false);
-  const [inLevel, setInLevel] = useState(0);
-  const [outLevel, setOutLevel] = useState(0);
+  // Mic/speaker levels arrive every ~30-45 ms; keep them out of React state (no re-render per packet)
+  // and paint the pulse directly, coalesced to one style write per animation frame.
+  const levelsRef = useRef({ input: 0, output: 0 });
+  const visualRef = useRef('connecting');
+  const pulseRef = useRef(null);
+  const levelRafRef = useRef(0);
+  const schedulePulse = useCallback(() => {
+    if (levelRafRef.current) return;
+    levelRafRef.current = requestAnimationFrame(() => {
+      levelRafRef.current = 0;
+      const v = visualRef.current;
+      const lv = levelsRef.current;
+      paintCallPulse(pulseRef.current, v === 'speaking' ? lv.output : v === 'listening' ? lv.input : 0);
+    });
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(levelRafRef.current), []);
   const [connectedAt, setConnectedAt] = useState(null);
   const [meta, setMeta] = useState(() => ({
     model: statusInfo?.model || '',
@@ -361,8 +386,9 @@ function RealtimeVoiceCall({ chatId, botId, bot, botName, lang, statusInfo, onSw
       onState: (st) => { if (alive) setCallState(st); },
       onLevel: ({ input, output }) => {
         if (!alive) return;
-        if (input !== undefined) setInLevel(input);
-        if (output !== undefined) setOutLevel(output);
+        if (input !== undefined) levelsRef.current.input = input;
+        if (output !== undefined) levelsRef.current.output = output;
+        schedulePulse();
       },
       onReady: (info) => {
         if (!alive) return;
@@ -480,9 +506,8 @@ function RealtimeVoiceCall({ chatId, botId, bot, botName, lang, statusInfo, onSw
     ? 'tool'
     : reconnecting.active ? 'reconnecting'
     : callState;
-  const activeLevel = visualState === 'speaking' ? outLevel : visualState === 'listening' ? inLevel : 0;
-  const orbScale = 1 + activeLevel * 0.24;
-  const glowScale = 1 + activeLevel * 0.45;
+  visualRef.current = visualState;
+  useEffect(() => { schedulePulse(); }, [visualState, schedulePulse]);
 
   const statusLabel = toolRunning
     ? `Executando ação no agente: ${activeTool.name}`
@@ -501,7 +526,7 @@ function RealtimeVoiceCall({ chatId, botId, bot, botName, lang, statusInfo, onSw
       status={tone}
       sub={callState === 'speaking' && !toolRunning ? 'Fale a qualquer momento para interromper' : (meta.voice ? 'Voz ' + meta.voice : '')}
       started={connectedAt}
-      level={activeLevel}
+      pulseRef={pulseRef}
       visual={visualState}
       entries={entries}
       banner={<>

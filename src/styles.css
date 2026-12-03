@@ -3004,6 +3004,9 @@ body:has(.sheet-bg, .modal-bg, .asheet-bg, .doc-bg, .gsearch-bg, .wac-modal-bg) 
 
 /* ---------- full-screen voice call (WhatsApp/FaceTime style) ---------- */
 html.in-call .dock, html.in-call .composer-dock { visibility: hidden; }
+/* The call screen is opaque and covers the whole app: drop backdrop blur/refraction on the chrome behind it
+   so the compositor isn't re-sampling hidden glass every frame during the call (restored on hang-up). */
+html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):not(.call-screen *) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .call-screen { position: fixed; inset: 0; z-index: 1300; display: flex; flex-direction: column; color: #fff; background: #0b0b10; overflow: hidden;
   padding: calc(env(safe-area-inset-top) + 14px) max(18px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 18px) max(18px, env(safe-area-inset-left));
   animation: call-in 220ms cubic-bezier(.2,.8,.2,1); -webkit-user-select: none; user-select: none; overscroll-behavior: contain; touch-action: manipulation; }

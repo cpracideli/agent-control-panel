@@ -181,6 +181,10 @@ function filterFor(el) {
 // native CSS glass (or terminal/accessibility surface) applies cleanly without flashing, then bring
 // the refraction lens back once things settle.
 let paused = false;
+// During a full-screen voice call (html.in-call) the chrome is hidden behind the opaque call screen:
+// drop the SVG lens (CSS glass fallback) and stop re-scanning the DOM so the main thread stays free
+// for the audio/WebSocket handlers. Restored when the call ends.
+let inCall = false;
 function isGlassDisabled() {
   return document.documentElement.dataset.theme === 'terminal'
     || window.matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches;
@@ -200,7 +204,7 @@ function lensFilter(el) {
   return `url(#${id}) blur(${blur}px) saturate(150%) brightness(${isDark() ? 0.7 : 1.05})`;
 }
 function applyFilter(el) {
-  if (paused || isGlassDisabled() || !el.dataset.lgFilter) {
+  if (paused || inCall || isGlassDisabled() || !el.dataset.lgFilter) {
     el.style.removeProperty('backdrop-filter');
     el.style.removeProperty('-webkit-backdrop-filter');
     return;
@@ -222,13 +226,13 @@ export function initRefraction() {
   const pending = new Set();
   let raf = 0;
   const flush = () => { raf = 0; pending.forEach((el) => el.isConnected && filterFor(el)); pending.clear(); };
-  const queue = (el) => { pending.add(el); if (!raf) raf = requestAnimationFrame(flush); };
+  const queue = (el) => { pending.add(el); if (!inCall && !raf) raf = requestAnimationFrame(flush); };
   const ro = new ResizeObserver((entries) => entries.forEach((e) => queue(e.target)));
   const seen = new WeakSet();
   const scan = () => document.querySelectorAll(REFRACT_SEL).forEach((el) => { if (!seen.has(el)) { seen.add(el); ro.observe(el); queue(el); } });
   let scanQueued = false;
   new MutationObserver(() => {
-    if (scanQueued) return;
+    if (scanQueued || inCall) return;
     scanQueued = true;
     requestAnimationFrame(() => { scanQueued = false; scan(); });
   }).observe(document.body, { childList: true, subtree: true });
@@ -239,6 +243,17 @@ export function initRefraction() {
       if (!isGlassDisabled()) queue(el);
     });
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  const root = document.documentElement;
+  new MutationObserver(() => {
+    const next = root.classList.contains('in-call');
+    if (next === inCall) return;
+    inCall = next;
+    root.querySelectorAll('[data-lg-filter]').forEach(applyFilter);
+    if (!inCall) {
+      scan();
+      if (pending.size && !raf) raf = requestAnimationFrame(flush);
+    }
+  }).observe(root, { attributes: true, attributeFilter: ['class'] });
   darkMq?.addEventListener?.('change', () => document.querySelectorAll('[data-lg-filter]').forEach(applyFilter));
 
   let idle = 0, idleAt = 0;

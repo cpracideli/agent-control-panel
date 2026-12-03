@@ -44,7 +44,7 @@ class VoiceCaptureProcessor extends AudioWorkletProcessor {
     super();
     const opts = options?.processorOptions || {};
     this._targetRate = Number(opts.targetSampleRate) || 16000;
-    this._chunkSamples = Number(opts.chunkSamples) || 960; // 60ms @ 16kHz
+    this._chunkSamples = Number(opts.chunkSamples) || 640; // 40ms @ 16kHz
     this._ratio = sampleRate / this._targetRate;
     this._muted = Boolean(opts.muted);
     this._stopped = false;

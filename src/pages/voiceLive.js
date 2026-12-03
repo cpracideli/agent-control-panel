@@ -16,6 +16,16 @@ const MAX_RECONNECTS = 3;
 
 let prewarmedCtx = null;
 
+// 40 ms of 16 kHz mic audio per packet (was 60 ms): the server sees the end of the user's speech sooner
+// while still keeping the packet rate (25/s) friendly to the WebSocket and the Gemini Live bridge.
+const CAPTURE_CHUNK_SAMPLES = 640;
+// 'interactive' asks the browser for the smallest output buffer it supports (lower playback latency).
+const AUDIO_CTX_OPTS = { latencyHint: 'interactive' };
+
+function newAudioContext(AC) {
+  try { return new AC(AUDIO_CTX_OPTS); } catch { return new AC(); }
+}
+
 function getAudioContextCtor() {
   if (typeof window === 'undefined') return null;
   return window.AudioContext || window.webkitAudioContext || null;
@@ -29,7 +39,7 @@ export function unlockLiveAudio() {
   if (!AC) return;
   try {
     if (!prewarmedCtx || prewarmedCtx.state === 'closed') {
-      prewarmedCtx = new AC();
+      prewarmedCtx = newAudioContext(AC);
     }
     if (prewarmedCtx.state === 'suspended') {
       prewarmedCtx.resume().catch(() => {});
@@ -50,7 +60,7 @@ function takeAudioContext() {
     return ctx;
   }
   const AC = getAudioContextCtor();
-  return AC ? new AC() : null;
+  return AC ? newAudioContext(AC) : null;
 }
 
 export function isRealtimeAvailable(status) {
@@ -278,7 +288,7 @@ export class VoiceLiveSession {
         channelCount: 1,
         processorOptions: {
           targetSampleRate: this._sampleRateIn,
-          chunkSamples: 960, // 60ms @ 16kHz
+          chunkSamples: CAPTURE_CHUNK_SAMPLES,
           muted: this._muted,
         },
       });
@@ -292,7 +302,7 @@ export class VoiceLiveSession {
       cap.connect(this._captureSilentGain);
       this._captureNode = cap;
     } else if (typeof ctx.createScriptProcessor === 'function') {
-      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const proc = ctx.createScriptProcessor(1024, 1, 1);
       proc.onaudioprocess = (ev) => {
         if (this._stopped || this._muted) return;
         const input = ev.inputBuffer.getChannelData(0);
