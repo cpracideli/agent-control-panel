@@ -6,19 +6,13 @@ import { useT } from '../i18n.jsx';
 import { Card, ErrorBox, useFmt, useLoad } from '../ui.jsx';
 import { BotAvatar } from './Bots.jsx';
 import TraceFlow from './TraceFlow.jsx';
-import { SYS_PROMPT_RE } from '../lib/traceTree.js';
+import { SYS_PROMPT_RE, buildTraceHash, parseTraceHash } from '../lib/traceTree.js';
 
 const sameDay = (iso) => iso && new Date(iso).toDateString() === new Date().toDateString();
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
 function parseCommandHash(raw = typeof window !== 'undefined' ? window.location.hash : '') {
-  const m = /^#\/?(?:command\/flow|traces)(?:\/([^/?#]+))?/i.exec(String(raw || ''));
-  if (!m) return { tab: 'overview', traceId: '' };
-  let traceId = '';
-  if (m[1]) {
-    try { traceId = decodeURIComponent(m[1]); } catch { traceId = m[1]; }
-  }
-  return { tab: 'flow', traceId };
+  return parseTraceHash(raw);
 }
 
 function runLabel(run, task, act, chat) {
@@ -89,14 +83,20 @@ export default function Command() {
   };
 
   useEffect(() => {
-    const onHash = () => {
-      const h = window.location.hash || '';
+    const syncFromHash = (raw) => {
+      const h = raw ?? (window.location.hash || '');
       if (/^#\/?(?:command|traces)(?:$|[/?#])/i.test(h)) {
         setRoute(parseCommandHash(h));
       }
     };
+    const onHash = () => syncFromHash();
+    const onNav = (e) => { if (e?.detail?.hash) syncFromHash(e.detail.hash); };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('acp:navigate', onNav);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('acp:navigate', onNav);
+    };
   }, []);
 
   const bots = useLoad(() => bridge.bots(), [], { interval: 60000, cacheKey: '/bridge/bots' });
@@ -165,22 +165,32 @@ export default function Command() {
 
   const openTab = useCallback((nextTab, opts = {}) => {
     const nextTraceId = opts.traceId || '';
+    const nextChatId = opts.chatId || '';
+    const nextScope = opts.scope || (nextChatId ? (nextTraceId ? 'run' : 'chat') : 'run');
     setFocusBotId(opts.botId || '');
-    setRoute({ tab: nextTab, traceId: nextTraceId });
+    setRoute({ tab: nextTab, chatId: nextChatId, scope: nextScope, traceId: nextTraceId });
     const nextHash = nextTab === 'flow'
-      ? (nextTraceId ? '#/command/flow/' + encodeURIComponent(nextTraceId) : '#/command/flow')
+      ? buildTraceHash({ chatId: nextChatId, scope: nextScope, traceId: nextTraceId })
       : '#/command';
     if (window.location.hash !== nextHash) {
       window.history.replaceState(window.history.state, '', nextHash);
     }
   }, []);
 
-  const syncTraceHash = useCallback((traceId) => {
-    const nextHash = traceId ? '#/command/flow/' + encodeURIComponent(traceId) : '#/command/flow';
+  const syncTraceRoute = useCallback((next = {}) => {
+    const chatId = next.chatId ?? '';
+    const traceId = next.traceId ?? '';
+    const scope = next.scope || (chatId ? (traceId ? 'run' : 'chat') : 'run');
+    setRoute({ tab: 'flow', chatId, scope, traceId });
+    const nextHash = buildTraceHash({ chatId, scope, traceId });
     if (window.location.hash !== nextHash) {
       window.history.replaceState(window.history.state, '', nextHash);
     }
   }, []);
+
+  const syncTraceHash = useCallback((traceId) => {
+    syncTraceRoute({ chatId: route.chatId, scope: route.scope, traceId: traceId || '' });
+  }, [route.chatId, route.scope, syncTraceRoute]);
 
   const liveBadgeCount = route.tab === 'flow' && flowRunning !== null ? flowRunning : running.length;
 
@@ -218,9 +228,12 @@ export default function Command() {
       <div className="page page-wide tr-page">
         <TraceFlow
           bots={botList}
+          chatId={route.chatId}
+          scope={route.scope}
           initialTraceId={route.traceId}
           focusBotId={focusBotId}
           onSelectTraceHash={syncTraceHash}
+          onRouteChange={syncTraceRoute}
           onRunningCountChange={setFlowRunning}
           topLeftSlot={subTabs}
         />

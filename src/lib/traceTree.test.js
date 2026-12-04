@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applySpanEventToDetail,
+  buildConversationAggregate,
   buildSpanTree,
+  buildTraceHash,
   computeFileStats,
   computeGraphLayout,
   formatDur,
   isBottleneck,
+  matchMessageTrace,
+  parseTraceHash,
   splitFilePath,
   traceTitle,
   upsertTraceSummary,
@@ -115,4 +119,60 @@ test('bottleneck detection and utility formatters', () => {
   assert.equal(formatDur(65000), '1m 5s');
   assert.deepEqual(splitFilePath('/home/node/workspace/a.js'), { base: 'a.js', dir: '/home/node/workspace' });
   assert.deepEqual(computeFileStats([]), []);
+});
+
+test('parseTraceHash and buildTraceHash support global and conversation-scoped URLs', () => {
+  assert.deepEqual(parseTraceHash('#/command'), { tab: 'overview', chatId: '', scope: 'run', traceId: '' });
+  assert.deepEqual(parseTraceHash('#/command/flow/tr_99'), { tab: 'flow', chatId: '', scope: 'run', traceId: 'tr_99' });
+  assert.deepEqual(
+    parseTraceHash('#/traces?chat=web%3Aabc&scope=chat'),
+    { tab: 'flow', chatId: 'web:abc', scope: 'chat', traceId: '' },
+  );
+  assert.deepEqual(
+    parseTraceHash('#/traces?chat=web:abc&scope=run&trace=tr_42'),
+    { tab: 'flow', chatId: 'web:abc', scope: 'run', traceId: 'tr_42' },
+  );
+  assert.deepEqual(
+    parseTraceHash('#/command/flow?chat=web:abc&trace=tr_42'),
+    { tab: 'flow', chatId: 'web:abc', scope: 'run', traceId: 'tr_42' },
+  );
+  assert.equal(buildTraceHash({ traceId: 'tr_1' }), '#/command/flow/tr_1');
+  assert.equal(buildTraceHash({ chatId: 'web:abc', scope: 'chat' }), '#/command/flow?chat=web%3Aabc&scope=chat');
+  assert.equal(
+    buildTraceHash({ chatId: 'web:abc', scope: 'run', traceId: 'tr_42' }),
+    '#/command/flow?chat=web%3Aabc&scope=run&trace=tr_42',
+  );
+});
+
+test('matchMessageTrace correlates explicit traceId and assistant timestamps', () => {
+  const traces = [
+    { id: 'tr_1', startedAt: 1000000, endedAt: 1010000, ms: 10000 },
+    { id: 'tr_2', startedAt: 2000000, endedAt: 2045000, ms: 45000 },
+  ];
+  assert.equal(matchMessageTrace({ traceId: 'tr_custom', at: new Date(1010050).toISOString() }, traces), 'tr_custom');
+  assert.equal(matchMessageTrace({ at: new Date(2045120).toISOString(), usage: { ms: 45000 } }, traces), 'tr_2');
+  assert.equal(matchMessageTrace({ at: new Date(1010080).toISOString() }, traces), 'tr_1');
+  assert.equal(matchMessageTrace({ at: new Date(5000000).toISOString() }, traces), '');
+});
+
+test('buildConversationAggregate stacks active durations and merges spans without id collisions', () => {
+  const t1 = { id: 'tr_1', chatTitle: 'Auditoria', status: 'done', bot: 'default', bots: ['default', 'design'], startedAt: 1000, endedAt: 5000, ms: 4000, cost: 0.25, spanCount: 2, toolCount: 1, usage: { turns: 2 }, prompt: 'Primeiro passo' };
+  const t2 = { id: 'tr_2', chatTitle: 'Auditoria', status: 'done', bot: 'default', bots: ['default', 'frontend'], startedAt: 90000, endedAt: 96000, ms: 6000, cost: 0.5, spanCount: 2, toolCount: 1, usage: { turns: 3 }, prompt: 'Segundo passo' };
+  const details = {
+    tr_1: { ...t1, spans: [{ id: 'sp_1', parentSpanId: null, kind: 'run', bot: 'default', startedAt: 1000, endedAt: 5000, ms: 4000, status: 'done' }, { id: 'sp_2', parentSpanId: 'sp_1', kind: 'tool', name: 'read_file', startedAt: 1500, endedAt: 2500, ms: 1000, status: 'done' }] },
+    tr_2: { ...t2, spans: [{ id: 'sp_1', parentSpanId: null, kind: 'run', bot: 'frontend', startedAt: 90000, endedAt: 96000, ms: 6000, status: 'done' }, { id: 'sp_2', parentSpanId: 'sp_1', kind: 'tool', name: 'edit_file', startedAt: 91000, endedAt: 93000, ms: 2000, status: 'done' }] },
+  };
+  const agg = buildConversationAggregate([t2, t1], details, 100000);
+  assert.equal(agg.runCount, 2);
+  assert.equal(agg.totalMs, 10000);
+  assert.equal(agg.totalCost, 0.75);
+  assert.equal(agg.totalTurns, 5);
+  assert.deepEqual(agg.bots, ['default', 'design', 'frontend']);
+  assert.equal(agg.runs[0].trace.id, 'tr_1');
+  assert.equal(agg.runs[0].offsetMs, 0);
+  assert.equal(agg.runs[1].trace.id, 'tr_2');
+  assert.equal(agg.runs[1].offsetMs, 4000);
+  assert.equal(agg.graphSpans.length, 5); // 1 root + 4 spans
+  assert.equal(agg.graphEdges.length, 4);
+  assert.equal(agg.spanOriginMap.get('tr_2::sp_2').trace.id, 'tr_2');
 });

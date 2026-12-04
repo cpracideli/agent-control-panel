@@ -471,3 +471,258 @@ export function computeGraphLayout(spans, rawEdges = null) {
     height: Math.max(220, maxY - minY),
   };
 }
+
+// ---------- Conversation-scoped routing, matching & aggregation ----------
+
+export function parseTraceHash(raw = '') {
+  const s = String(raw || '');
+  const m = /^#\/?(?:command\/flow|traces)(?:\/([^/?#]+))?(?:\?([^#]*))?/i.exec(s);
+  if (!m) return { tab: 'overview', chatId: '', scope: 'run', traceId: '' };
+  let pathTraceId = '';
+  if (m[1]) {
+    try { pathTraceId = decodeURIComponent(m[1]); } catch { pathTraceId = m[1]; }
+  }
+  const q = new URLSearchParams(m[2] || '');
+  const chatId = (q.get('chat') || '').trim();
+  const queryTrace = (q.get('trace') || '').trim();
+  const traceId = queryTrace || pathTraceId;
+  const rawScope = (q.get('scope') || '').trim().toLowerCase();
+  let scope = 'run';
+  if (chatId) {
+    if (rawScope === 'chat' || rawScope === 'run') scope = rawScope;
+    else scope = traceId ? 'run' : 'chat';
+  }
+  return { tab: 'flow', chatId, scope, traceId };
+}
+
+export function buildTraceHash({ chatId = '', scope = 'run', traceId = '' } = {}) {
+  const cid = String(chatId || '').trim();
+  const tid = String(traceId || '').trim();
+  if (!cid) {
+    return tid ? '#/command/flow/' + encodeURIComponent(tid) : '#/command/flow';
+  }
+  const q = new URLSearchParams();
+  q.set('chat', cid);
+  q.set('scope', scope === 'run' ? 'run' : 'chat');
+  if (tid) q.set('trace', tid);
+  return '#/command/flow?' + q.toString();
+}
+
+/**
+ * Matches an assistant message to its execution trace using explicit traceId when present,
+ * otherwise correlating timestamps (endedAt vs message.at, or estimated startedAt).
+ */
+export function matchMessageTrace(message, traces = []) {
+  if (!message || !Array.isArray(traces) || !traces.length) return message?.traceId || '';
+  if (message.traceId && traces.some((t) => t?.id === message.traceId)) return message.traceId;
+  if (message.traceId) return message.traceId;
+  const msgTs = message.at ? Date.parse(message.at) : NaN;
+  if (!Number.isFinite(msgTs)) return '';
+
+  // 1. Closest endedAt within 20s (in practice bridge writes message ~100ms after trace end)
+  let best = null;
+  let bestDiff = Infinity;
+  for (const tr of traces) {
+    if (!tr?.id || !tr.endedAt) continue;
+    const diff = Math.abs(Number(tr.endedAt) - msgTs);
+    if (diff <= 20000 && diff < bestDiff) {
+      best = tr;
+      bestDiff = diff;
+    }
+  }
+  if (best) return best.id;
+
+  // 2. Estimated start time using message.usage.ms
+  const durMs = Number(message.usage?.ms) || 0;
+  if (durMs > 0) {
+    const estStart = msgTs - durMs;
+    best = null;
+    bestDiff = Infinity;
+    for (const tr of traces) {
+      if (!tr?.id || !tr.startedAt) continue;
+      const diff = Math.abs(Number(tr.startedAt) - estStart);
+      if (diff <= 25000 && diff < bestDiff) {
+        best = tr;
+        bestDiff = diff;
+      }
+    }
+    if (best) return best.id;
+  }
+
+  // 3. Fallback: trace whose active interval contains msgTs
+  best = null;
+  bestDiff = Infinity;
+  for (const tr of traces) {
+    if (!tr?.id || !tr.startedAt) continue;
+    const start = Number(tr.startedAt);
+    const end = tr.endedAt ? Number(tr.endedAt) : msgTs;
+    if (msgTs >= start - 2000 && msgTs <= end + 20000) {
+      const diff = Math.abs(end - msgTs);
+      if (diff < bestDiff) {
+        best = tr;
+        bestDiff = diff;
+      }
+    }
+  }
+  return best ? best.id : '';
+}
+
+/**
+ * Aggregates all traces of a conversation into a unified timeline (stacked active time)
+ * and a merged left-to-right execution graph with collision-free span ids.
+ */
+export function buildConversationAggregate(traces = [], detailsById = {}, now = Date.now(), chatTitle = '') {
+  const ordered = [...(traces || [])]
+    .filter((t) => t && t.id)
+    .sort((a, b) => (Number(a.startedAt) || 0) - (Number(b.startedAt) || 0));
+
+  const runs = [];
+  const botsSet = new Set();
+  let totalMs = 0;
+  let totalCost = 0;
+  let totalSpans = 0;
+  let totalTools = 0;
+  let totalTurns = 0;
+  let hasRunning = false;
+  let hasError = false;
+  let hasStopped = false;
+
+  for (let i = 0; i < ordered.length; i++) {
+    const tr = ordered[i];
+    const detail = detailsById?.[tr.id] || null;
+    const spans = Array.isArray(detail?.spans) ? detail.spans : [];
+    const durMs = Math.max(1, traceDuration(detail || tr, spans, now));
+    const cost = Number(detail?.cost ?? tr.cost) || 0;
+    const spanCount = spans.length || Number(tr.spanCount) || 1;
+    const toolCount = Number(detail?.toolCount ?? tr.toolCount) || spans.filter((s) => s.kind === 'tool').length;
+    const turns = Number(detail?.usage?.turns ?? tr.usage?.turns) || Math.max(1, spans.filter((s) => s.kind !== 'tool').length);
+
+    const runBots = [];
+    const seenRunBots = new Set();
+    const pushBot = (b) => {
+      if (!b || seenRunBots.has(b)) return;
+      seenRunBots.add(b);
+      runBots.push(b);
+      botsSet.add(b);
+    };
+    pushBot(tr.bot);
+    for (const b of tr.bots || []) pushBot(b);
+    for (const sp of spans) pushBot(sp.bot);
+
+    if (tr.status === 'running') hasRunning = true;
+    else if (tr.status === 'error') hasError = true;
+    else if (tr.status === 'stopped') hasStopped = true;
+
+    runs.push({
+      index: i + 1,
+      trace: tr,
+      detail,
+      spans,
+      durMs,
+      offsetMs: totalMs,
+      cost,
+      spanCount,
+      toolCount,
+      turns,
+      bots: runBots,
+    });
+
+    totalMs += durMs;
+    totalCost += cost;
+    totalSpans += spanCount;
+    totalTools += toolCount;
+    totalTurns += turns;
+  }
+
+  const status = hasRunning ? 'running' : hasError ? 'error' : hasStopped ? 'stopped' : 'done';
+  const resolvedTitle = chatTitle || ordered[0]?.chatTitle || 'Conversa';
+  const bots = [...botsSet];
+  const rootId = '__conv_root__';
+
+  const graphSpans = [];
+  const spanOriginMap = new Map();
+
+  if (runs.length > 0) {
+    graphSpans.push({
+      id: rootId,
+      parentSpanId: null,
+      kind: 'run',
+      status,
+      label: resolvedTitle,
+      bot: bots[0] || 'default',
+      model: `${runs.length} ${runs.length === 1 ? 'processamento' : 'processamentos'}`,
+      ms: totalMs,
+      cost: totalCost,
+      startedAt: ordered[0]?.startedAt || now,
+      endedAt: hasRunning ? null : (ordered[ordered.length - 1]?.endedAt || now),
+      isConversationRoot: true,
+    });
+
+    for (const run of runs) {
+      const tr = run.trace;
+      const prefix = `${tr.id}::`;
+      if (run.spans.length > 0) {
+        const localIds = new Set(run.spans.map((s) => s.id));
+        for (const sp of run.spans) {
+          const isLocalRoot = !sp.parentSpanId || !localIds.has(sp.parentSpanId);
+          const pid = prefix + sp.id;
+          const baseTitle = sp.label || sp.botName || sp.name || sp.bot || '';
+          const label = isLocalRoot
+            ? `#${run.index} · ${traceTitle(tr)}`
+            : baseTitle;
+          graphSpans.push({
+            ...sp,
+            id: pid,
+            parentSpanId: isLocalRoot ? rootId : prefix + sp.parentSpanId,
+            label: isLocalRoot ? label : sp.label,
+            originalTraceId: tr.id,
+            originalSpanId: sp.id,
+            runIndex: run.index,
+          });
+          spanOriginMap.set(pid, { trace: tr, detail: run.detail, span: sp, runIndex: run.index });
+        }
+      } else {
+        const sid = prefix + 'summary';
+        const synthetic = {
+          id: sid,
+          parentSpanId: rootId,
+          kind: 'run',
+          status: tr.status || 'done',
+          label: `#${run.index} · ${traceTitle(tr)}`,
+          bot: tr.bot,
+          botName: tr.botName,
+          provider: tr.provider,
+          model: tr.model,
+          ms: run.durMs,
+          cost: run.cost,
+          usage: tr.usage,
+          startedAt: tr.startedAt,
+          endedAt: tr.endedAt,
+          input: tr.prompt,
+          error: tr.error,
+          originalTraceId: tr.id,
+          originalSpanId: sid,
+          runIndex: run.index,
+        };
+        graphSpans.push(synthetic);
+        spanOriginMap.set(sid, { trace: tr, detail: run.detail, span: synthetic, runIndex: run.index });
+      }
+    }
+  }
+
+  return {
+    title: resolvedTitle,
+    status,
+    runCount: runs.length,
+    totalMs,
+    totalCost,
+    totalSpans,
+    totalTools,
+    totalTurns,
+    bots,
+    runs,
+    graphSpans,
+    graphEdges: deriveEdges(graphSpans),
+    spanOriginMap,
+  };
+}

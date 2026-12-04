@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   Bot,
   Check,
   ChevronDown,
@@ -17,6 +18,7 @@ import {
   GitFork,
   Layers,
   Maximize,
+  MessageSquare,
   Minus,
   Plus,
   RefreshCw,
@@ -38,6 +40,7 @@ import {
   SOURCE_LABEL,
   STATUS_LABEL,
   applySpanEventToDetail,
+  buildConversationAggregate,
   buildSpanTree,
   computeGraphLayout,
   formatClockTime,
@@ -611,6 +614,333 @@ function TraceWaterfall({ detail, spans, botMap, selectedSpanId, onSelectSpan, n
   );
 }
 
+// ---------- Conversation-Level Aggregated Waterfall (Collapsible per Run) ----------
+function ConversationWaterfall({ aggregate, botMap, selectedSpanKey, onSelectSpanKey, onFocusRun, loadingDetails, now, mobile }) {
+  const [collapsedRuns, setCollapsedRuns] = useState(() => new Set());
+  const [collapsedSpans, setCollapsedSpans] = useState(() => new Set());
+
+  const runs = aggregate?.runs || [];
+  const totalMs = Math.max(1, aggregate?.totalMs || 1);
+  const allCollapsed = runs.length > 0 && runs.every((r) => collapsedRuns.has(r.trace.id));
+
+  const toggleRun = (traceId, e) => {
+    e?.stopPropagation?.();
+    setCollapsedRuns((prev) => {
+      const next = new Set(prev);
+      if (next.has(traceId)) next.delete(traceId); else next.add(traceId);
+      return next;
+    });
+  };
+
+  const toggleAllRuns = () => {
+    if (allCollapsed) setCollapsedRuns(new Set());
+    else setCollapsedRuns(new Set(runs.map((r) => r.trace.id)));
+  };
+
+  const toggleSpan = (spanKey, e) => {
+    e.stopPropagation();
+    setCollapsedSpans((prev) => {
+      const next = new Set(prev);
+      if (next.has(spanKey)) next.delete(spanKey); else next.add(spanKey);
+      return next;
+    });
+  };
+
+  if (!runs.length) {
+    return (
+      <div className="tr-empty-canvas">
+        <SlidersHorizontal size={26} className="muted" />
+        <p className="muted small">Nenhum processamento registrado nesta conversa ainda.</p>
+      </div>
+    );
+  }
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+
+  return (
+    <div className={'tr-wf tr-conv-wf' + (mobile ? ' mobile' : '')}>
+      {!mobile ? (
+        <div className="tr-wf-head">
+          <div className="tr-wf-head-l tr-conv-head-l">
+            <span>Processamentos ({runs.length})</span>
+            <button type="button" className="ghost bare small tr-conv-toggle-all" onClick={toggleAllRuns}>
+              {allCollapsed ? 'Expandir todos' : 'Recolher todos'}
+            </button>
+          </div>
+          <div className="tr-wf-ruler" aria-hidden="true">
+            {ticks.map((pct) => (
+              <span key={pct} style={{ left: `${pct * 100}%` }} className={pct === 1 ? 'end' : pct === 0 ? 'start' : ''}>
+                {formatDur(totalMs * pct)}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="tr-conv-mhead">
+          <span className="muted small">{runs.length} {runs.length === 1 ? 'processamento' : 'processamentos'} · {formatDur(totalMs)}</span>
+          <button type="button" className="ghost small tr-mini-btn" onClick={toggleAllRuns}>
+            {allCollapsed ? 'Expandir todos' : 'Recolher todos'}
+          </button>
+        </div>
+      )}
+
+      <div className="tr-wf-body" role="list" aria-label="Linha do tempo agregada da conversa">
+        {runs.map((run) => {
+          const tr = run.trace;
+          const isRunCol = collapsedRuns.has(tr.id);
+          const runLeftPct = Math.max(0, Math.min(99, (run.offsetMs / totalMs) * 100));
+          const runWidthPct = Math.max(0.8, Math.min(100 - runLeftPct, (run.durMs / totalMs) * 100));
+          const runIsErr = tr.status === 'error';
+          const runIsLive = tr.status === 'running';
+          const runCost = formatCost(run.cost);
+          const runTitle = traceTitle(tr);
+          const primaryBotColor = spanNodeColor({ kind: 'run', bot: tr.bot, status: tr.status }, botMap);
+          const localCollapsed = new Set();
+          const prefix = `${tr.id}::`;
+          for (const k of collapsedSpans) {
+            if (k.startsWith(prefix)) localCollapsed.add(k.slice(prefix.length));
+          }
+          const { rows } = !isRunCol && run.spans.length ? buildSpanTree(run.spans, localCollapsed) : { rows: [] };
+          const traceStart = run.detail?.startedAt || tr.startedAt || (run.spans[0]?.startedAt || 0);
+          const labelOnLeft = runLeftPct + runWidthPct > 78;
+
+          return (
+            <div key={tr.id} className={'tr-conv-group' + (runIsErr ? ' err' : '')}>
+              {mobile ? (
+                <div
+                  className={'tr-conv-mgroup-h' + (runIsErr ? ' err' : '')}
+                  style={{ '--node-c': primaryBotColor }}
+                  onClick={() => toggleRun(tr.id)}
+                >
+                  <div className="tr-conv-mgroup-top">
+                    <button
+                      type="button"
+                      className="tr-chev"
+                      aria-label={isRunCol ? 'Expandir processamento' : 'Recolher processamento'}
+                      aria-expanded={!isRunCol}
+                      onClick={(e) => toggleRun(tr.id, e)}
+                    >
+                      {isRunCol ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                    </button>
+                    <span className={'tr-dot ' + (tr.status || 'done')} aria-hidden />
+                    <span className="tr-conv-idx mono">#{run.index}</span>
+                    <b className="ellipsis grow">{runTitle}</b>
+                    <button
+                      type="button"
+                      className="ghost bare tr-conv-focus-btn"
+                      aria-label={`Abrir processamento #${run.index}`}
+                      title="Abrir só este processamento"
+                      onClick={(e) => { e.stopPropagation(); onFocusRun(tr.id); }}
+                    >
+                      <ArrowUpRight size={15} />
+                    </button>
+                  </div>
+                  <div className="tr-conv-mgroup-meta meta-line muted small tr-num">
+                    <span>{formatClockTime(tr.startedAt)}</span>
+                    <span>{formatDur(run.durMs)}</span>
+                    <span>{run.turns} {run.turns === 1 ? 'passo' : 'passos'}</span>
+                    <span>{run.spanCount} spans</span>
+                    {runCost && <span>{runCost}</span>}
+                    <span className="tr-conv-bots-inline">
+                      {run.bots.slice(0, 3).map((bid) => {
+                        const b = botMap.get(bid) || { id: bid, name: bid };
+                        return <BotAvatar key={bid} bot={b} size={15} />;
+                      })}
+                    </span>
+                  </div>
+                  <div className="tr-wf-mtrack" aria-hidden="true">
+                    <span
+                      className={'tr-wf-mbar tr-conv-gbar' + (runIsLive ? ' live' : '')}
+                      style={{ left: `${runLeftPct}%`, width: `max(6px, ${runWidthPct}%)` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className={'tr-wf-row tr-conv-group-row' + (runIsErr ? ' err' : '')}
+                  style={{ '--node-c': primaryBotColor }}
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={!isRunCol}
+                  onClick={() => toggleRun(tr.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRun(tr.id); }
+                  }}
+                >
+                  <div className="tr-wf-tree tr-conv-group-tree">
+                    <button
+                      type="button"
+                      className="tr-chev"
+                      aria-label={isRunCol ? 'Expandir processamento' : 'Recolher processamento'}
+                      aria-expanded={!isRunCol}
+                      onClick={(e) => toggleRun(tr.id, e)}
+                    >
+                      {isRunCol ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                    </button>
+                    <span className={'tr-dot ' + (tr.status || 'done')} aria-hidden />
+                    <span className="tr-conv-idx mono">#{run.index}</span>
+                    <div className="tr-conv-group-info">
+                      <span className="tr-conv-group-title ellipsis" title={runTitle}>{runTitle}</span>
+                      <span className="tr-conv-group-sub muted mono">
+                        {formatClockTime(tr.startedAt)} · {run.turns}p · {run.spanCount} spans{runCost ? ' · ' + runCost : ''}
+                      </span>
+                    </div>
+                    <span className="tr-conv-bots-inline">
+                      {run.bots.slice(0, 2).map((bid) => {
+                        const b = botMap.get(bid) || { id: bid, name: bid };
+                        return <BotAvatar key={bid} bot={b} size={16} />;
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      className="ghost bare tr-conv-focus-btn"
+                      aria-label={`Abrir processamento #${run.index}`}
+                      title="Abrir só este processamento"
+                      onClick={(e) => { e.stopPropagation(); onFocusRun(tr.id); }}
+                    >
+                      <ArrowUpRight size={14} />
+                    </button>
+                  </div>
+                  <div className="tr-wf-lane">
+                    <span className="tr-wf-gridline" style={{ left: '25%' }} aria-hidden />
+                    <span className="tr-wf-gridline" style={{ left: '50%' }} aria-hidden />
+                    <span className="tr-wf-gridline" style={{ left: '75%' }} aria-hidden />
+                    <div
+                      className={'tr-wf-bar tr-conv-gbar' + (runIsLive ? ' live' : '')}
+                      style={{ left: `${runLeftPct}%`, width: `max(6px, ${runWidthPct}%)` }}
+                    />
+                    <span
+                      className={'tr-wf-dur mono' + (runIsErr ? ' err' : '') + (labelOnLeft ? ' left' : '')}
+                      style={labelOnLeft ? { right: `calc(${100 - runLeftPct}% + 6px)` } : { left: `calc(${runLeftPct}% + max(6px, ${runWidthPct}%) + 6px)` }}
+                    >
+                      {formatDur(run.durMs)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {!isRunCol && !run.spans.length && (
+                <div className="tr-conv-loading muted small">
+                  {loadingDetails ? 'Carregando spans deste processamento…' : 'Sem spans detalhados para este processamento.'}
+                </div>
+              )}
+
+              {!isRunCol && rows.map(({ span, depth, isRoot, hasChildren, childCount, collapsed: isCol }) => {
+                const spanKey = `${tr.id}::${span.id}`;
+                const durMs = spanDuration(span, now);
+                const relStart = Math.max(0, Math.min(run.durMs, (span.startedAt || traceStart) - traceStart));
+                const absStart = run.offsetMs + relStart;
+                const leftPct = Math.max(0, Math.min(99, (absStart / totalMs) * 100));
+                const widthPct = Math.max(0.5, Math.min(100 - leftPct, (durMs / totalMs) * 100));
+                const bottleneck = isBottleneck(span, run.durMs, isRoot, now);
+                const isErr = span.status === 'error';
+                const isRun = span.status === 'running';
+                const isSel = selectedSpanKey === spanKey;
+                const nodeColor = spanNodeColor(span, botMap);
+                const title = spanDisplayName(span, botMap);
+                const durLabel = formatDur(durMs);
+                const spLabelOnLeft = leftPct + widthPct > 80;
+
+                if (mobile) {
+                  const visDepth = Math.min(depth + 1, 4);
+                  return (
+                    <div
+                      key={spanKey}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isSel}
+                      className={'tr-wf-mrow tr-conv-child' + (isSel ? ' sel' : '') + (isErr ? ' err' : '') + (bottleneck ? ' slow' : '')}
+                      style={{ '--node-c': nodeColor, '--depth': visDepth }}
+                      onClick={() => onSelectSpanKey(spanKey)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectSpanKey(spanKey); }
+                      }}
+                    >
+                      <div className="tr-wf-mtop" style={{ paddingLeft: visDepth * 12 }}>
+                        {hasChildren ? (
+                          <button
+                            type="button"
+                            className="tr-chev"
+                            aria-label={isCol ? `Expandir ${childCount} filhos` : 'Colapsar filhos'}
+                            aria-expanded={!isCol}
+                            onClick={(e) => toggleSpan(spanKey, e)}
+                          >
+                            {isCol ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                          </button>
+                        ) : <span className="tr-chev-spacer" aria-hidden />}
+                        <span className="tr-wf-ic" style={{ color: nodeColor }}><KindIcon kind={span.kind} status={span.status} size={13} /></span>
+                        <WfName span={span} title={title} botMap={botMap} />
+                        {isCol && <span className="tr-col-cnt">+{childCount}</span>}
+                        <span className={'tr-wf-mdur mono' + (bottleneck ? ' slow' : '') + (isErr ? ' err' : '')}>{durLabel}</span>
+                      </div>
+                      <div className="tr-wf-mtrack" aria-hidden="true">
+                        <span
+                          className={'tr-wf-mbar' + (isRun ? ' live' : '') + (bottleneck ? ' slow' : '')}
+                          style={{ left: `${leftPct}%`, width: `max(4px, ${widthPct}%)` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={spanKey}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSel}
+                    className={'tr-wf-row tr-conv-child' + (isSel ? ' sel' : '') + (isErr ? ' err' : '') + (bottleneck ? ' slow' : '')}
+                    style={{ '--node-c': nodeColor }}
+                    onClick={() => onSelectSpanKey(spanKey)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectSpanKey(spanKey); }
+                    }}
+                  >
+                    <div className="tr-wf-tree" style={{ paddingLeft: 22 + depth * 14 }}>
+                      {Array.from({ length: depth + 1 }, (_, lvl) => (
+                        <span key={lvl} className="tr-wf-guide" style={{ left: 16 + lvl * 14 }} aria-hidden />
+                      ))}
+                      {hasChildren ? (
+                        <button
+                          type="button"
+                          className="tr-chev"
+                          aria-label={isCol ? `Expandir ${childCount} filhos` : 'Colapsar filhos'}
+                          aria-expanded={!isCol}
+                          onClick={(e) => toggleSpan(spanKey, e)}
+                        >
+                          {isCol ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                        </button>
+                      ) : <span className="tr-chev-spacer" aria-hidden />}
+                      <span className="tr-wf-ic" style={{ color: nodeColor }}><KindIcon kind={span.kind} status={span.status} size={13} /></span>
+                      <WfName span={span} title={title} botMap={botMap} />
+                      {isCol && <span className="tr-col-cnt">+{childCount}</span>}
+                    </div>
+                    <div className="tr-wf-lane">
+                      <span className="tr-wf-gridline" style={{ left: '25%' }} aria-hidden />
+                      <span className="tr-wf-gridline" style={{ left: '50%' }} aria-hidden />
+                      <span className="tr-wf-gridline" style={{ left: '75%' }} aria-hidden />
+                      <div
+                        className={'tr-wf-bar' + (isRun ? ' live' : '') + (bottleneck ? ' slow' : '')}
+                        style={{ left: `${leftPct}%`, width: `max(4px, ${widthPct}%)` }}
+                      />
+                      <span
+                        className={'tr-wf-dur mono' + (bottleneck ? ' slow' : '') + (isErr ? ' err' : '') + (spLabelOnLeft ? ' left' : '')}
+                        style={spLabelOnLeft ? { right: `calc(${100 - leftPct}% + 6px)` } : { left: `calc(${leftPct}% + max(4px, ${widthPct}%) + 6px)` }}
+                      >
+                        {durLabel}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ---------- Collapsible Payload Section ----------
 function PayloadSection({ title, text, defaultOpen = true }) {
   const toast = useToast();
@@ -659,7 +989,7 @@ function PayloadSection({ title, text, defaultOpen = true }) {
 }
 
 // ---------- Span Detail Content (Shared by Desktop Drawer & Mobile Sheet) ----------
-function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelectSpan, onClose, now, inSheet }) {
+function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelectSpan, onClose, onFocusRun, now, inSheet }) {
   const toast = useToast();
   const idx = temporalSpans.findIndex((s) => s.id === span.id);
   const prevSpan = idx > 0 ? temporalSpans[idx - 1] : null;
@@ -716,6 +1046,11 @@ function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelectSpan, 
       </header>
 
       <div className="tr-drawer-body">
+        {onFocusRun && (
+          <Btn icon={ArrowUpRight} className="ghost small" onClick={onFocusRun}>
+            Abrir só este processamento
+          </Btn>
+        )}
         {(span.error || span.status === 'error') && (
           <div className="tr-err-box" role="alert">
             <div className="row" style={{ gap: 6 }}>
@@ -829,9 +1164,12 @@ function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelectSpan, 
 // ---------- Main TraceFlow Workspace ----------
 export default function TraceFlow({
   bots = [],
+  chatId = '',
+  scope = 'run',
   initialTraceId = '',
   focusBotId = '',
   onSelectTraceHash,
+  onRouteChange,
   onRunningCountChange,
   topLeftSlot,
 }) {
@@ -839,6 +1177,9 @@ export default function TraceFlow({
   const screen = useScreen();
   const toast = useToast();
   const confirm = useConfirm();
+
+  const isChatMode = Boolean(chatId);
+  const effectiveScope = isChatMode ? (scope === 'run' ? 'run' : 'chat') : 'run';
 
   const [traces, setTraces] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -853,12 +1194,21 @@ export default function TraceFlow({
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
+  const [detailsById, setDetailsById] = useState({});
+  const [convDetailsLoading, setConvDetailsLoading] = useState(false);
   const [selectedSpanId, setSelectedSpanId] = useState(null);
   const [clearing, setClearing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [chatTitleHint, setChatTitleHint] = useState('');
 
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+  const chatIdRef = useRef(chatId);
+  chatIdRef.current = chatId;
+  const traceIdsRef = useRef(new Set());
+  traceIdsRef.current = new Set(traces.map((t) => t.id));
+  const detailsByIdRef = useRef(detailsById);
+  detailsByIdRef.current = detailsById;
   const focusAppliedRef = useRef('');
 
   const botMap = useMemo(() => new Map((Array.isArray(bots) ? bots : []).map((b) => [b.id, b])), [bots]);
@@ -876,12 +1226,33 @@ export default function TraceFlow({
     if (initialTraceId && initialTraceId !== selectedIdRef.current) {
       setSelectedId(initialTraceId);
       setSelectedSpanId(null);
+    } else if (!initialTraceId && isChatMode && effectiveScope === 'chat') {
+      setSelectedSpanId(null);
     }
-  }, [initialTraceId]);
+  }, [initialTraceId, isChatMode, effectiveScope]);
+
+  // Clear span selection when switching scope
+  useEffect(() => {
+    setSelectedSpanId(null);
+  }, [effectiveScope, chatId]);
+
+  // Resolve chat title fallback when viewing a conversation with 0 traces or missing chatTitle
+  useEffect(() => {
+    if (!chatId) { setChatTitleHint(''); return; }
+    let cancelled = false;
+    bridge.chats()
+      .then((list) => {
+        if (cancelled) return;
+        const found = (Array.isArray(list) ? list : []).find((c) => c.id === chatId);
+        if (found?.title) setChatTitleHint(found.title);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [chatId]);
 
   // Auto-focus a bot's trace when jumped from Visão Geral
   useEffect(() => {
-    if (!focusBotId || focusAppliedRef.current === focusBotId || !traces.length) return;
+    if (isChatMode || !focusBotId || focusAppliedRef.current === focusBotId || !traces.length) return;
     const match = traces.find((t) => t.status === 'running' && (t.bot === focusBotId || t.bots?.includes(focusBotId)))
       || traces.find((t) => t.bot === focusBotId || t.bots?.includes(focusBotId));
     if (match) {
@@ -890,24 +1261,35 @@ export default function TraceFlow({
       setSelectedSpanId(null);
       onSelectTraceHash?.(match.id);
     }
-  }, [focusBotId, traces, onSelectTraceHash]);
+  }, [isChatMode, focusBotId, traces, onSelectTraceHash]);
 
-  // HTTP fetch list (initial + manual refresh)
-  const fetchList = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading((prev) => prev && !traces.length);
+  // HTTP fetch list (initial + manual refresh + chatId change)
+  const fetchList = useCallback(async (quiet = false, targetChatId = chatIdRef.current) => {
+    if (!quiet) setLoading(true);
     try {
-      const res = await bridge.traces({ limit: 100 });
+      const res = await bridge.traces(targetChatId ? { chatId: targetChatId, limit: 100 } : { limit: 100 });
+      if (chatIdRef.current !== targetChatId) return;
       const list = Array.isArray(res?.traces) ? res.traces : (Array.isArray(res) ? res : []);
-      setTraces((cur) => mergeTraceList(cur, list));
+      setTraces((cur) => (quiet ? mergeTraceList(cur, list) : mergeTraceList([], list)));
       setLoadError('');
     } catch (e) {
+      if (chatIdRef.current !== targetChatId) return;
       setLoadError(e.message || 'Falha ao carregar traces');
     } finally {
-      setLoading(false);
+      if (chatIdRef.current === targetChatId) setLoading(false);
     }
-  }, [traces.length]);
+  }, []);
 
-  useEffect(() => { fetchList(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setTraces([]);
+    setDetail(null);
+    setDetailsById({});
+    setSelectedSpanId(null);
+    setSelectedId(initialTraceId || '');
+    setFilter('all');
+    setQuery('');
+    fetchList(false, chatId);
+  }, [chatId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // SSE subscription with auto-reconnect and state preservation on disconnect
   useEffect(() => {
@@ -915,6 +1297,8 @@ export default function TraceFlow({
     let es = null;
     let retryTimer = null;
     let attempts = 0;
+
+    const matchesScopeChat = (tr) => !chatIdRef.current || tr?.chatId === chatIdRef.current;
 
     const connect = () => {
       if (closed) return;
@@ -940,25 +1324,34 @@ export default function TraceFlow({
           setLoading(false);
           setLoadError('');
           if (Array.isArray(ev.traces)) {
-            setTraces((cur) => mergeTraceList(cur, ev.traces));
+            const incoming = chatIdRef.current
+              ? ev.traces.filter((t) => t.chatId === chatIdRef.current)
+              : ev.traces;
+            if (incoming.length || !chatIdRef.current) {
+              setTraces((cur) => mergeTraceList(cur, incoming));
+            }
           }
           return;
         }
 
         if (ev.type === 'trace_start' && ev.trace) {
+          if (!matchesScopeChat(ev.trace)) return;
           setTraces((cur) => upsertTraceSummary(cur, ev.trace));
           return;
         }
 
         if (ev.type === 'trace_end' && ev.trace) {
+          if (!matchesScopeChat(ev.trace)) return;
           setTraces((cur) => upsertTraceSummary(cur, ev.trace));
           if (ev.trace.id === selectedIdRef.current) {
             setDetail((d) => applySpanEventToDetail(d, ev));
           }
+          setDetailsById((prev) => (prev[ev.trace.id] ? { ...prev, [ev.trace.id]: applySpanEventToDetail(prev[ev.trace.id], ev) } : prev));
           return;
         }
 
         if (ev.type === 'span_start' && ev.traceId && ev.span) {
+          if (chatIdRef.current && !traceIdsRef.current.has(ev.traceId)) return;
           setTraces((cur) => cur.map((t) => {
             if (t.id !== ev.traceId) return t;
             const nextBots = ev.span.bot && !(t.bots || []).includes(ev.span.bot)
@@ -974,28 +1367,38 @@ export default function TraceFlow({
           if (ev.traceId === selectedIdRef.current) {
             setDetail((d) => applySpanEventToDetail(d, ev));
           }
+          setDetailsById((prev) => (prev[ev.traceId] ? { ...prev, [ev.traceId]: applySpanEventToDetail(prev[ev.traceId], ev) } : prev));
           return;
         }
 
         if (ev.type === 'span_update' && ev.traceId) {
+          if (chatIdRef.current && !traceIdsRef.current.has(ev.traceId)) return;
           if (ev.traceId === selectedIdRef.current) {
             setDetail((d) => applySpanEventToDetail(d, ev));
           }
+          setDetailsById((prev) => (prev[ev.traceId] ? { ...prev, [ev.traceId]: applySpanEventToDetail(prev[ev.traceId], ev) } : prev));
           return;
         }
 
         if (ev.type === 'span_end' && ev.traceId) {
+          if (chatIdRef.current && !traceIdsRef.current.has(ev.traceId)) return;
           if (ev.tracePatch) {
             setTraces((cur) => patchTraceSummary(cur, ev.traceId, ev.tracePatch));
           }
           if (ev.traceId === selectedIdRef.current) {
             setDetail((d) => applySpanEventToDetail(d, ev));
           }
+          setDetailsById((prev) => (prev[ev.traceId] ? { ...prev, [ev.traceId]: applySpanEventToDetail(prev[ev.traceId], ev) } : prev));
           return;
         }
 
         if (ev.type === 'traces_clear') {
           setTraces((cur) => cur.filter((t) => t.status === 'running'));
+          setDetailsById((prev) => {
+            const next = {};
+            for (const [k, v] of Object.entries(prev)) if (v?.status === 'running') next[k] = v;
+            return next;
+          });
           setDetail((d) => {
             if (d && d.status !== 'running') {
               setSelectedId('');
@@ -1027,9 +1430,16 @@ export default function TraceFlow({
     };
   }, []);
 
-  // Fetch full trace detail when selectedId changes
+  // Fetch full trace detail when selectedId changes (run scope)
   const fetchDetail = useCallback(async (id) => {
     if (!id) { setDetail(null); setDetailError(''); return; }
+    const cached = detailsByIdRef.current[id];
+    if (cached && cached.status !== 'running') {
+      setDetail(cached);
+      setDetailError('');
+      setDetailLoading(false);
+      return;
+    }
     setDetailLoading(true);
     setDetailError('');
     try {
@@ -1038,6 +1448,7 @@ export default function TraceFlow({
         setDetail(data);
         setDetailError('');
       }
+      setDetailsById((prev) => ({ ...prev, [id]: data }));
     } catch (e) {
       if (selectedIdRef.current === id) {
         setDetailError(e.message || 'Falha ao carregar detalhe do trace');
@@ -1048,15 +1459,52 @@ export default function TraceFlow({
   }, []);
 
   useEffect(() => {
-    fetchDetail(selectedId);
-  }, [selectedId, fetchDetail]);
+    if (effectiveScope === 'run') {
+      fetchDetail(selectedId);
+    }
+  }, [selectedId, effectiveScope, fetchDetail]);
 
-  // Auto-select first trace on desktop when list loads and nothing is selected
+  // Fetch details of all runs in the conversation when in Conversation scope
+  const convTraceKey = useMemo(
+    () => (isChatMode && effectiveScope === 'chat' ? traces.slice(0, 30).map((t) => `${t.id}:${t.status}`).join('|') : ''),
+    [isChatMode, effectiveScope, traces],
+  );
   useEffect(() => {
-    if (!mobile && !selectedId && traces.length > 0) {
+    if (!isChatMode || effectiveScope !== 'chat' || !traces.length) return undefined;
+    const targets = traces.slice(0, 30).filter((t) => {
+      const existing = detailsByIdRef.current[t.id];
+      return !existing || existing.status === 'running' || (t.status !== 'running' && existing.status !== t.status);
+    });
+    if (!targets.length) return undefined;
+    let cancelled = false;
+    setConvDetailsLoading(true);
+    (async () => {
+      const batchSize = 6;
+      for (let i = 0; i < targets.length; i += batchSize) {
+        if (cancelled) return;
+        const batch = targets.slice(i, i + batchSize);
+        const results = await Promise.allSettled(batch.map((t) => bridge.trace(t.id)));
+        if (cancelled) return;
+        const updates = {};
+        results.forEach((r, idx) => {
+          if (r.status === 'fulfilled' && r.value?.id) updates[batch[idx].id] = r.value;
+        });
+        if (Object.keys(updates).length) {
+          setDetailsById((prev) => ({ ...prev, ...updates }));
+        }
+      }
+      if (!cancelled) setConvDetailsLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [isChatMode, effectiveScope, convTraceKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-select first trace when in run scope and nothing is selected
+  useEffect(() => {
+    if (effectiveScope !== 'run') return;
+    if ((!mobile || isChatMode) && !selectedId && traces.length > 0) {
       setSelectedId(traces[0].id);
     }
-  }, [mobile, selectedId, traces]);
+  }, [mobile, isChatMode, effectiveScope, selectedId, traces]);
 
   // 1s live timer ONLY while something is running & tab is active
   const anyLive = runningCount > 0 || Boolean(detail?.spans?.some((s) => s.status === 'running'));
@@ -1076,10 +1524,31 @@ export default function TraceFlow({
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedSpanId, mobile]);
 
+  const updateRoute = useCallback((next) => {
+    if (onRouteChange) onRouteChange(next);
+    else onSelectTraceHash?.(next.traceId || '');
+  }, [onRouteChange, onSelectTraceHash]);
+
   const selectTrace = (id) => {
     setSelectedId(id);
     setSelectedSpanId(null);
-    onSelectTraceHash?.(id);
+    updateRoute({ chatId, scope: 'run', traceId: id });
+  };
+
+  const switchScope = (nextScope) => {
+    if (!isChatMode || nextScope === effectiveScope) return;
+    setSelectedSpanId(null);
+    const nextTraceId = nextScope === 'run' ? (selectedId || traces[0]?.id || '') : selectedId;
+    if (nextScope === 'run' && nextTraceId && nextTraceId !== selectedId) {
+      setSelectedId(nextTraceId);
+    }
+    updateRoute({ chatId, scope: nextScope, traceId: nextScope === 'run' ? nextTraceId : '' });
+  };
+
+  const focusRunFromAggregate = (traceId) => {
+    setSelectedId(traceId);
+    setSelectedSpanId(null);
+    updateRoute({ chatId, scope: 'run', traceId });
   };
 
   const clearFinished = async () => {
@@ -1088,11 +1557,12 @@ export default function TraceFlow({
     try {
       await bridge.clearTraces();
       setTraces((cur) => cur.filter((t) => t.status === 'running'));
+      setDetailsById({});
       if (detail && detail.status !== 'running') {
         setSelectedId('');
         setDetail(null);
         setSelectedSpanId(null);
-        onSelectTraceHash?.('');
+        updateRoute({ chatId, scope: effectiveScope, traceId: '' });
       }
       toast('Traces finalizados limpos');
     } catch (e) {
@@ -1126,6 +1596,26 @@ export default function TraceFlow({
     });
   }, [traces, filter, query]);
 
+  const chatTitleResolved = useMemo(
+    () => traces.find((t) => t.chatTitle)?.chatTitle || chatTitleHint || (chatId ? chatId.replace(/^web:/, '') : ''),
+    [traces, chatTitleHint, chatId],
+  );
+
+  // Chronological run index lookup for conversation mode
+  const runNumberById = useMemo(() => {
+    const ordered = [...traces].sort((a, b) => (Number(a.startedAt) || 0) - (Number(b.startedAt) || 0));
+    const m = new Map();
+    ordered.forEach((t, idx) => m.set(t.id, idx + 1));
+    return m;
+  }, [traces]);
+
+  const aggregate = useMemo(
+    () => (isChatMode && effectiveScope === 'chat'
+      ? buildConversationAggregate(traces, detailsById, now, chatTitleResolved)
+      : null),
+    [isChatMode, effectiveScope, traces, detailsById, now, chatTitleResolved],
+  );
+
   const activeSummary = useMemo(
     () => traces.find((t) => t.id === selectedId) || null,
     [traces, selectedId],
@@ -1137,10 +1627,29 @@ export default function TraceFlow({
     () => [...activeSpans].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0)),
     [activeSpans],
   );
-  const selectedSpan = useMemo(
-    () => (selectedSpanId ? activeSpans.find((s) => s.id === selectedSpanId) || null : null),
-    [activeSpans, selectedSpanId],
-  );
+
+  // Selected span works both in Run scope (span.id) and Conversation scope (traceId::span.id)
+  const selectedOrigin = useMemo(() => {
+    if (!selectedSpanId) return null;
+    if (effectiveScope === 'chat' && aggregate) {
+      if (selectedSpanId === '__conv_root__') return null;
+      const origin = aggregate.spanOriginMap.get(selectedSpanId);
+      if (!origin) return null;
+      const runSpans = Array.isArray(origin.detail?.spans) ? origin.detail.spans : [origin.span];
+      const runTemporal = [...runSpans]
+        .sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+        .map((s) => ({ ...s, id: `${origin.trace.id}::${s.id}` }));
+      return {
+        span: { ...origin.span, id: selectedSpanId },
+        detail: origin.detail || origin.trace,
+        temporalSpans: runTemporal,
+        traceId: origin.trace.id,
+      };
+    }
+    const found = activeSpans.find((s) => s.id === selectedSpanId);
+    if (!found) return null;
+    return { span: found, detail: activeTrace, temporalSpans, traceId: activeTrace?.id || '' };
+  }, [selectedSpanId, effectiveScope, aggregate, activeSpans, activeTrace, temporalSpans]);
 
   const sseLabel = sseState === 'live'
     ? 'Ao vivo'
@@ -1151,13 +1660,32 @@ export default function TraceFlow({
         : 'Conectando…';
 
   const handleManualRefresh = () => {
-    fetchList(false);
-    if (selectedId) fetchDetail(selectedId);
+    fetchList(false, chatId);
+    if (effectiveScope === 'run' && selectedId) {
+      setDetailsById((prev) => {
+        const next = { ...prev };
+        delete next[selectedId];
+        return next;
+      });
+      fetchDetail(selectedId);
+    } else if (effectiveScope === 'chat') {
+      setDetailsById({});
+    }
   };
 
-  // Mobile master-detail: show list OR detail screen
-  const showList = !mobile || !selectedId;
-  const showCanvas = !mobile || Boolean(selectedId);
+  // Layout visibility
+  const showList = effectiveScope === 'run' && (!mobile || (!selectedId && !isChatMode));
+  const showCanvas = effectiveScope === 'chat' || !mobile || Boolean(selectedId) || isChatMode;
+  const splitClass = 'tr-split'
+    + (effectiveScope === 'chat' ? ' full-canvas' : '')
+    + (selectedOrigin && !mobile ? ' has-drawer' : '');
+
+  // Chronological list for mobile run selector in conversation mode
+  const orderedRunsForPicker = useMemo(
+    () => [...traces].sort((a, b) => (Number(a.startedAt) || 0) - (Number(b.startedAt) || 0)),
+    [traces],
+  );
+  const currentPickerIdx = orderedRunsForPicker.findIndex((t) => t.id === selectedId);
 
   return (
     <div className="tr-root">
@@ -1170,15 +1698,17 @@ export default function TraceFlow({
             <span>{sseLabel}</span>
           </span>
           <IconButton icon={RefreshCw} size={15} className="ghost small" label="Atualizar traces" onClick={handleManualRefresh} />
-          <IconButton
-            icon={Trash2}
-            size={15}
-            className="ghost small"
-            label="Limpar traces finalizados"
-            disabled={clearing || finishedCount === 0}
-            onClick={clearFinished}
-          />
-          {(!mobile || Boolean(selectedId)) && (
+          {!isChatMode && (
+            <IconButton
+              icon={Trash2}
+              size={15}
+              className="ghost small"
+              label="Limpar traces finalizados"
+              disabled={clearing || finishedCount === 0}
+              onClick={clearFinished}
+            />
+          )}
+          {showCanvas && (
             <div className="seg" role="tablist" aria-label="Modo de visualização">
               <button type="button" role="tab" aria-selected={viewMode === 'graph'} className={viewMode === 'graph' ? 'on' : ''} onClick={() => setViewMode('graph')}>
                 <GitFork size={13} /> Grafo
@@ -1190,6 +1720,52 @@ export default function TraceFlow({
           )}
         </div>
       </div>
+
+      {/* Conversation scope bar (when opened from a chat) */}
+      {isChatMode && (
+        <div className="card tr-chat-bar">
+          <div className="tr-chat-bar-l">
+            <Btn icon={ChevronLeft} className="ghost small tr-back-chat-btn" onClick={() => openWebChat(chatId)}>
+              Voltar ao chat
+            </Btn>
+            <div className="tr-chat-bar-title">
+              <MessageSquare size={14} className="muted" aria-hidden />
+              <b className="ellipsis" title={chatTitleResolved}>{chatTitleResolved}</b>
+              <Badge kind="muted">{traces.length} {traces.length === 1 ? 'proc.' : 'procs.'}</Badge>
+            </div>
+          </div>
+          <div className="tr-chat-bar-r">
+            <div className="seg tr-scope-seg" role="tablist" aria-label="Escopo do fluxo">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveScope === 'chat'}
+                className={effectiveScope === 'chat' ? 'on' : ''}
+                onClick={() => switchScope('chat')}
+              >
+                <Layers size={13} /> Conversa
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveScope === 'run'}
+                className={effectiveScope === 'run' ? 'on' : ''}
+                onClick={() => switchScope('run')}
+              >
+                <Zap size={13} /> Processamento
+              </button>
+            </div>
+            <button
+              type="button"
+              className="ghost small tr-all-traces-btn"
+              title="Ver todos os traces globais"
+              onClick={() => updateRoute({ chatId: '', scope: 'run', traceId: '' })}
+            >
+              Todos
+            </button>
+          </div>
+        </div>
+      )}
 
       {sseState === 'reconnecting' && (
         <div className="banner warn tr-banner" role="status" aria-live="polite">
@@ -1205,10 +1781,10 @@ export default function TraceFlow({
         />
       )}
 
-      <div className={'tr-split' + (selectedSpan && !mobile ? ' has-drawer' : '')}>
-        {/* Column 1: Trace List */}
+      <div className={splitClass}>
+        {/* Column 1: Trace List (Global mode OR Conversation -> Processamento on desktop) */}
         {showList && (
-          <aside className="card tr-list-pane" aria-label="Lista de traces">
+          <aside className="card tr-list-pane" aria-label={isChatMode ? 'Processamentos da conversa' : 'Lista de traces'}>
             <div className="tr-list-head">
               <div className="search tr-search">
                 <Search size={14} aria-hidden />
@@ -1252,10 +1828,10 @@ export default function TraceFlow({
               ) : !traces.length ? (
                 <div className="tr-empty-list">
                   <GitFork size={26} className="muted" />
-                  <b>Nenhum fluxo registrado ainda</b>
+                  <b>{isChatMode ? 'Nenhum processamento nesta conversa' : 'Nenhum fluxo registrado ainda'}</b>
                   <p className="muted small">Execuções de bots, delegações e tools aparecem aqui ao vivo.</p>
-                  <button type="button" className="ghost small" onClick={() => { window.location.hash = '#/chat'; }}>
-                    Ir para o Chat
+                  <button type="button" className="ghost small" onClick={() => (isChatMode ? openWebChat(chatId) : (window.location.hash = '#/chat'))}>
+                    {isChatMode ? 'Voltar ao chat' : 'Ir para o Chat'}
                   </button>
                 </div>
               ) : !filteredTraces.length ? (
@@ -1274,6 +1850,7 @@ export default function TraceFlow({
                   const costStr = formatCost(tr.cost);
                   const title = traceTitle(tr);
                   const isErr = tr.status === 'error';
+                  const runIdx = isChatMode ? runNumberById.get(tr.id) : null;
                   const metaParts = [
                     `${tr.spanCount || 1} spans`,
                     `${tr.toolCount || 0} tools`,
@@ -1290,6 +1867,7 @@ export default function TraceFlow({
                     >
                       <div className="tr-item-top">
                         <span className={'tr-dot ' + (tr.status || 'done')} aria-label={STATUS_LABEL[tr.status] || tr.status} />
+                        {runIdx && <span className="tr-conv-idx mono">#{runIdx}</span>}
                         <BotAvatar bot={botObj} size={20} />
                         <b className="ellipsis">{tr.botName || botObj.name}</b>
                         <span className="muted small tr-num tr-rel">{formatRelTime(tr.startedAt, now)}</span>
@@ -1307,7 +1885,7 @@ export default function TraceFlow({
           </aside>
         )}
 
-        {/* Column 2: Main Canvas (Graph or Waterfall) */}
+        {/* Column 2: Main Canvas (Conversation Aggregate OR Single Run Graph/Waterfall) */}
         {showCanvas && (
           <section className="card tr-main-pane" aria-label="Visualização do trace">
             {loading && !traces.length ? (
@@ -1316,28 +1894,129 @@ export default function TraceFlow({
                   <span key={i} className="skel-box" style={{ height: 34, width: `${88 - i * 14}%` }} />
                 ))}
               </div>
+            ) : effectiveScope === 'chat' && aggregate ? (
+              !aggregate.runCount ? (
+                <div className="tr-empty-canvas">
+                  <GitFork size={30} className="muted" />
+                  <b>Nenhum processamento registrado nesta conversa</b>
+                  <p className="muted small">
+                    Envie uma mensagem nesta conversa para acompanhar a linha do tempo, delegações e tools aqui.
+                  </p>
+                  <Btn icon={ChevronLeft} className="ghost small" onClick={() => openWebChat(chatId)}>
+                    Voltar ao chat
+                  </Btn>
+                </div>
+              ) : (
+                <>
+                  <header className="tr-subhead tr-conv-subhead">
+                    <div className="tr-subhead-info">
+                      <div className="row" style={{ gap: 8, minWidth: 0 }}>
+                        <b className="ellipsis" title={aggregate.title}>{aggregate.title}</b>
+                        <Badge kind={statusBadgeKind(aggregate.status)}>
+                          {STATUS_LABEL[aggregate.status] || aggregate.status}
+                        </Badge>
+                        {convDetailsLoading && <span className="spin" aria-label="Carregando spans" />}
+                      </div>
+                      <div className="meta-line muted small tr-num">
+                        <span className="with-ic"><Clock size={12} /> {formatDur(aggregate.totalMs)}</span>
+                        <span>{aggregate.runCount} {aggregate.runCount === 1 ? 'processamento' : 'processamentos'}</span>
+                        <span>{aggregate.totalTurns} {aggregate.totalTurns === 1 ? 'passo' : 'passos'}</span>
+                        <span>{aggregate.totalSpans} spans</span>
+                        {aggregate.totalTools > 0 && <span>{aggregate.totalTools} tools</span>}
+                        {formatCost(aggregate.totalCost) && <span>{formatCost(aggregate.totalCost)}</span>}
+                      </div>
+                    </div>
+                    {aggregate.bots.length > 0 && (
+                      <div className="tr-conv-bots-stack" title={aggregate.bots.map((id) => botMap.get(id)?.name || id).join(', ')}>
+                        {aggregate.bots.slice(0, 5).map((bid) => {
+                          const b = botMap.get(bid) || { id: bid, name: bid };
+                          return <BotAvatar key={bid} bot={b} size={22} />;
+                        })}
+                      </div>
+                    )}
+                  </header>
+
+                  <div className="tr-canvas-body">
+                    {viewMode === 'graph' ? (
+                      <TraceGraph
+                        detail={{ id: 'conv:' + chatId }}
+                        spans={aggregate.graphSpans}
+                        edges={aggregate.graphEdges}
+                        botMap={botMap}
+                        selectedSpanId={selectedSpanId}
+                        onSelectSpan={(id) => setSelectedSpanId(id === '__conv_root__' ? null : id)}
+                        now={now}
+                        mobile={mobile}
+                      />
+                    ) : (
+                      <ConversationWaterfall
+                        aggregate={aggregate}
+                        botMap={botMap}
+                        selectedSpanKey={selectedSpanId}
+                        onSelectSpanKey={setSelectedSpanId}
+                        onFocusRun={focusRunFromAggregate}
+                        loadingDetails={convDetailsLoading}
+                        now={now}
+                        mobile={mobile}
+                      />
+                    )}
+                  </div>
+                </>
+              )
             ) : !activeTrace ? (
               <div className="tr-empty-canvas">
                 <GitFork size={30} className="muted" />
-                <b>{traces.length ? 'Selecione um trace na lista' : 'Nenhum fluxo registrado ainda'}</b>
+                <b>{traces.length ? 'Selecione um processamento na lista' : (isChatMode ? 'Nenhum processamento nesta conversa' : 'Nenhum fluxo registrado ainda')}</b>
                 <p className="muted small">
                   Execuções de bots, delegações, tasks paralelas, conselhos e chamadas de tools aparecem aqui ao vivo.
                 </p>
                 {!traces.length && (
-                  <button type="button" className="ghost small" onClick={() => { window.location.hash = '#/chat'; }}>
-                    Ir para o Chat
+                  <button type="button" className="ghost small" onClick={() => (isChatMode ? openWebChat(chatId) : (window.location.hash = '#/chat'))}>
+                    {isChatMode ? 'Voltar ao chat' : 'Ir para o Chat'}
                   </button>
                 )}
               </div>
             ) : (
               <>
+                {mobile && isChatMode && orderedRunsForPicker.length > 0 && (
+                  <div className="tr-run-picker">
+                    <IconButton
+                      icon={ChevronLeft}
+                      size={16}
+                      className="ghost small"
+                      label="Processamento anterior"
+                      disabled={currentPickerIdx <= 0}
+                      onClick={() => currentPickerIdx > 0 && selectTrace(orderedRunsForPicker[currentPickerIdx - 1].id)}
+                    />
+                    <select
+                      className="tr-run-select"
+                      aria-label="Selecionar processamento"
+                      value={selectedId}
+                      onChange={(e) => selectTrace(e.target.value)}
+                    >
+                      {orderedRunsForPicker.map((tr, i) => (
+                        <option key={tr.id} value={tr.id}>
+                          #{i + 1} · {trunc(traceTitle(tr), 42)} ({formatDur(traceDuration(tr, null, now))})
+                        </option>
+                      ))}
+                    </select>
+                    <IconButton
+                      icon={ChevronRight}
+                      size={16}
+                      className="ghost small"
+                      label="Próximo processamento"
+                      disabled={currentPickerIdx < 0 || currentPickerIdx >= orderedRunsForPicker.length - 1}
+                      onClick={() => currentPickerIdx >= 0 && currentPickerIdx < orderedRunsForPicker.length - 1 && selectTrace(orderedRunsForPicker[currentPickerIdx + 1].id)}
+                    />
+                  </div>
+                )}
                 <header className="tr-subhead">
-                  {mobile && (
+                  {mobile && !isChatMode && (
                     <button
                       type="button"
                       className="ghost tr-back-btn"
                       aria-label="Voltar para lista de traces"
-                      onClick={() => { setSelectedId(''); setSelectedSpanId(null); onSelectTraceHash?.(''); }}
+                      onClick={() => { setSelectedId(''); setSelectedSpanId(null); updateRoute({ chatId: '', scope: 'run', traceId: '' }); }}
                     >
                       <ChevronLeft size={18} />
                       <span>Traces</span>
@@ -1345,6 +2024,9 @@ export default function TraceFlow({
                   )}
                   <div className="tr-subhead-info">
                     <div className="row" style={{ gap: 8, minWidth: 0 }}>
+                      {isChatMode && runNumberById.get(activeTrace.id) && (
+                        <span className="tr-conv-idx mono">#{runNumberById.get(activeTrace.id)}</span>
+                      )}
                       <b className="ellipsis" title={traceTitle(activeTrace)}>{traceTitle(activeTrace)}</b>
                       <Badge kind={statusBadgeKind(activeTrace.status)}>
                         {STATUS_LABEL[activeTrace.status] || activeTrace.status}
@@ -1365,7 +2047,7 @@ export default function TraceFlow({
                       {activeTrace.toolCount > 0 && <span>{activeTrace.toolCount} tools</span>}
                     </div>
                   </div>
-                  {activeTrace.chatId && String(activeTrace.chatId).startsWith('web:') && (
+                  {!isChatMode && activeTrace.chatId && String(activeTrace.chatId).startsWith('web:') && (
                     <Btn
                       icon={ExternalLink}
                       className="ghost small tr-open-chat"
@@ -1414,17 +2096,18 @@ export default function TraceFlow({
         )}
 
         {/* Column 3: Desktop Inline / Overlay Drawer */}
-        {!mobile && selectedSpan && (
+        {!mobile && selectedOrigin && (
           <>
             <div className="tr-drawer-backdrop" onClick={() => setSelectedSpanId(null)} aria-hidden="true" />
-            <aside className="card tr-drawer" role="region" aria-label={`Detalhes do span ${spanDisplayName(selectedSpan, botMap)}`}>
+            <aside className="card tr-drawer" role="region" aria-label={`Detalhes do span ${spanDisplayName(selectedOrigin.span, botMap)}`}>
               <SpanDetailContent
-                span={selectedSpan}
-                detail={activeTrace}
-                temporalSpans={temporalSpans}
+                span={selectedOrigin.span}
+                detail={selectedOrigin.detail}
+                temporalSpans={selectedOrigin.temporalSpans}
                 botMap={botMap}
                 onSelectSpan={setSelectedSpanId}
                 onClose={() => setSelectedSpanId(null)}
+                onFocusRun={effectiveScope === 'chat' && selectedOrigin.traceId ? () => focusRunFromAggregate(selectedOrigin.traceId) : undefined}
                 now={now}
                 inSheet={false}
               />
@@ -1434,15 +2117,16 @@ export default function TraceFlow({
       </div>
 
       {/* Mobile Bottom Sheet for Span Details */}
-      {mobile && selectedSpan && (
-        <Sheet title={spanDisplayName(selectedSpan, botMap)} onClose={() => setSelectedSpanId(null)}>
+      {mobile && selectedOrigin && (
+        <Sheet title={spanDisplayName(selectedOrigin.span, botMap)} onClose={() => setSelectedSpanId(null)}>
           <SpanDetailContent
-            span={selectedSpan}
-            detail={activeTrace}
-            temporalSpans={temporalSpans}
+            span={selectedOrigin.span}
+            detail={selectedOrigin.detail}
+            temporalSpans={selectedOrigin.temporalSpans}
             botMap={botMap}
             onSelectSpan={setSelectedSpanId}
             onClose={() => setSelectedSpanId(null)}
+            onFocusRun={effectiveScope === 'chat' && selectedOrigin.traceId ? () => focusRunFromAggregate(selectedOrigin.traceId) : undefined}
             now={now}
             inSheet
           />

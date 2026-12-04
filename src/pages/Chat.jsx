@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, ChevronRight, Clock, Copy, ChevronLeft, Ellipsis, Flag, FolderGit2, GitBranch, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, ChevronRight, Clock, Copy, ChevronLeft, Ellipsis, Flag, FolderGit2, GitBranch, GitFork, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
 import { bridge, localCache } from '../api.js';
 import { store, useI18n, useT } from '../i18n.jsx';
 import { MAX_FILE, MessageFiles, PendingFiles, RecordingTimer, SpeakButton, canRecord, hasTTS, pickAudioMime, prepareCallAudio, readAsBase64, setAudioSession, setCallAudioMode, speak, speakAndWait, stopSpeaking, unlockSpeech, useRecorder } from './chatMedia.jsx';
@@ -20,6 +20,7 @@ import { MoveToProjectSheet, ProjectContextSheet, ProjectFormModal, ProjectTile 
 import { PROJ_COLLAPSED_KEY, PROJ_SECTION_COLLAPSED_KEY, filterChatsByProject, projectBranch, projectRepoFullName, summarizeSidebarProjects } from '../lib/projects.js';
 import { channelLabel, chatActivity, chatChannel, isLiveSession, isSessionLocked, linkedChannels, matchesChannel, sessionNotice } from '../lib/chatChannel.js';
 import { formatResetInfo, getProviderLimitStatus, getProviderPickerLimit, isBridgeControlCommand } from '../providerLimits.js';
+import { matchMessageTrace } from '../lib/traceTree.js';
 
 const LAST_CHAT_KEY = 'acp_last_chat';
 const EMPTY_DRAFTS_KEY = 'acp_empty_chat_drafts';
@@ -1322,7 +1323,7 @@ function MsgTime({ at, lang }) {
   return <time className="msg-time" dateTime={d.toISOString()} aria-hidden="true">{day && <span>{day}</span>}{time}</time>;
 }
 
-const Message = memo(function Message({ m, chatId, onResend, retryText, onRetryText, onQuote, onFork, onCorrect, bot, botsById, term }) {
+const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onResend, retryText, onRetryText, onQuote, onFork, onCorrect, bot, botsById, term }) {
   const onRetry = retryText && onRetryText ? () => onRetryText(retryText) : undefined;
   const { t, lang } = useI18n();
   const f = useFmt();
@@ -1342,6 +1343,7 @@ const Message = memo(function Message({ m, chatId, onResend, retryText, onRetryT
       m.text && { icon: Copy, label: t('common.copy'), onClick: copy },
       m.text && onQuote && { icon: Reply, label: t('chat.quote'), onClick: () => onQuote(m.text) },
       onFork && { icon: GitBranch, label: 'Ramificar daqui (Fork)', onClick: () => onFork(m) },
+      onInspectTrace && { icon: GitFork, label: traceId ? 'Ver fluxo deste processamento' : 'Ver fluxo da conversa', onClick: () => onInspectTrace(traceId) },
       onCorrect && { icon: Flag, label: 'Corrigir comportamento', onClick: () => onCorrect(m) },
       m.text && !m.error && { icon: Volume2, label: t('chat.listen'), onClick: () => speak(m.id, m.text, lang, chatId, m.tts) },
       m.text && { icon: TextSelect, label: t('chat.selectText'), onClick: () => setSelectable(true) },
@@ -1390,6 +1392,7 @@ const Message = memo(function Message({ m, chatId, onResend, retryText, onRetryT
           {!m.error && !m.stopped && m.text && <SpeakButton id={m.id} text={m.text} lang={lang} chatId={chatId} file={m.tts} label={t('chat.listen')} stopLabel={t('chat.stopListen')} />}
           {(m.error || m.stopped) && onRetry && <Btn icon={RotateCcw} className="ghost small" onClick={onRetry}>{t('chat.retry')}</Btn>}
           {onFork && <IconButton icon={GitBranch} size={13} className="ghost bare" label="Ramificar conversa daqui (Fork)" onClick={() => onFork(m)} />}
+          {onInspectTrace && <IconButton icon={GitFork} size={13} className="ghost bare msg-trace-btn" label={traceId ? 'Ver fluxo e waterfall deste processamento' : 'Ver fluxo e waterfall da conversa'} onClick={() => onInspectTrace(traceId)} />}
           {onCorrect && !m.error && <IconButton icon={Flag} size={13} className="ghost bare" label="Corrigir comportamento do bot" onClick={() => onCorrect(m)} />}
           {onQuote && m.text && <IconButton icon={Reply} size={13} className="ghost bare" label={t('chat.quote')} onClick={() => onQuote(m.text)} />}
           {m.text && <IconButton icon={Copy} size={13} className="ghost bare" label={t('common.copy')} onClick={() => { navigator.clipboard.writeText(m.text); toast(t('common.copied')); }} />}
@@ -1404,7 +1407,7 @@ function useTicker() {
   useEffect(() => { const x = setInterval(() => set((n) => n + 1), 1000); return () => clearInterval(x); }, []);
 }
 
-function LiveRun({ live, bot, botsById, term, onPromptAnswered }) {
+function LiveRun({ live, bot, botsById, term, onPromptAnswered, onInspectTrace }) {
   const t = useT();
   useTicker();
   const secs = Math.round((Date.now() - live.started) / 1000);
@@ -1418,6 +1421,7 @@ function LiveRun({ live, bot, botsById, term, onPromptAnswered }) {
         {live.texts.length > 0 && <Md text={live.texts.join('\n\n')} />}
         <div className="msg-meta">{term ? <span className="term-star">✻</span> : <span className="spin" />} {bot && bot.id !== 'default' ? bot.name + ' · ' : ''}{t('chat.working')} {secs}s{live.model ? ' · ' + live.model : ''}
           {live.mcp?.length > 0 && <span> · MCP: {live.mcp.map((s) => s.name + (s.status === 'connected' ? '' : ' (' + s.status + ')')).join(', ')}</span>}
+          {onInspectTrace && <IconButton icon={GitFork} size={13} className="ghost bare msg-trace-btn" label="Ver fluxo ao vivo deste processamento" onClick={onInspectTrace} />}
         </div>
       </div>
     </div>
@@ -1943,6 +1947,23 @@ export default function Chat({ openMore, me }) {
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const chatTasks = useLoad(() => (current ? bridge.tasks(current) : Promise.resolve([])), [current], { interval: 8000 });
   const runningTasks = (chatTasks.data || []).filter((tk) => tk.status === 'running');
+  const chatTracesL = useLoad(() => (current ? bridge.traces({ chatId: current, limit: 100 }) : Promise.resolve({ traces: [] })), [current]);
+  const chatTracesList = useMemo(
+    () => (Array.isArray(chatTracesL.data?.traces) ? chatTracesL.data.traces : (Array.isArray(chatTracesL.data) ? chatTracesL.data : [])),
+    [chatTracesL.data],
+  );
+  const openChatTraces = useCallback((cid, scope = 'chat', traceId = '') => {
+    const target = cid || currentRef.current;
+    if (!target) return;
+    const q = new URLSearchParams();
+    q.set('chat', target);
+    q.set('scope', scope === 'run' && traceId ? 'run' : (scope === 'run' ? 'run' : 'chat'));
+    if (traceId) q.set('trace', traceId);
+    const hash = '#/traces?' + q.toString();
+    setShowList(false);
+    setShowOpts(false);
+    window.location.hash = hash;
+  }, []);
   const [files, setFiles] = useState([]);
   const [sending, setSending] = useState(false);
   useEffect(() => {
@@ -2000,6 +2021,7 @@ export default function Chat({ openMore, me }) {
     fork: (m) => latest.current.fork(m),
     correct: (m) => latest.current.correct(m),
     retry: (txt) => latest.current.retry(txt),
+    inspectTrace: (tid) => latest.current.inspectTrace(tid),
   }), []);
 
   const select = (id, replace) => {
@@ -2085,7 +2107,7 @@ export default function Chat({ openMore, me }) {
         }
       }
       else if (ev.type === 'update') setMessages((ms) => ms.map((m) => (m.id === ev.id ? { ...m, ...ev.patch } : m)));
-      else if (ev.type === 'start') { setLive({ started: Date.now(), texts: [], tools: [], delegations: [], prompts: [], provider: ev.provider, bot: ev.bot }); setQueuedAhead((q) => Math.max(0, q - 1)); notifyNav(); }
+      else if (ev.type === 'start') { setLive({ started: Date.now(), texts: [], tools: [], delegations: [], prompts: [], provider: ev.provider, bot: ev.bot }); setQueuedAhead((q) => Math.max(0, q - 1)); chatTracesL.reload(true); notifyNav(); }
       else if (ev.type === 'init') setLive((l) => l && { ...l, model: ev.model, mcp: ev.mcp });
       else if (ev.type === 'text') setLive((l) => l && { ...l, texts: [...l.texts, ev.text] });
       else if (ev.type === 'tool') setLive((l) => l && { ...l, tools: [...l.tools, { id: ev.id, name: ev.name, input: ev.input, t0: Date.now() }] });
@@ -2097,7 +2119,7 @@ export default function Chat({ openMore, me }) {
         notifyNav();
       }
       else if (ev.type === 'idle') {
-        setLive(null); setQueuedAhead(0); chats.reload(true);
+        setLive(null); setQueuedAhead(0); chats.reload(true); chatTracesL.reload(true);
         autoTitle(current);
         if (!document.hidden) bridge.patchChat(current, { read: true }).then(notifyNav).catch(notifyNav);
         else notifyNav();
@@ -2487,6 +2509,7 @@ export default function Chat({ openMore, me }) {
     fork: forkFrom,
     correct: (msg) => { setCorrectMsg(msg); setCorrectText(''); },
     retry: (txt) => send(null, txt),
+    inspectTrace: (tid) => openChatTraces(current, tid ? 'run' : 'chat', tid || ''),
   };
   const mentionQuery = useMemo(() => {
     if ((botsL.data || []).length <= 1) return null;
@@ -2842,6 +2865,7 @@ export default function Chat({ openMore, me }) {
             </button>
           )}
           {info && <div className="only-desktop"><ChatSettings chat={info} providers={providers.data} bots={botsL.data} onChange={change} lockHint={lockHint} /></div>}
+          {info && <IconButton icon={GitFork} className="ghost voice-toggle only-desktop" label="Grafo e waterfall desta conversa" onClick={() => openChatTraces(info.id, 'chat')} />}
           {info && <IconButton icon={Layers} className={'ghost voice-toggle only-desktop' + (runningTasks.length ? ' on' : '')} label="Nova tarefa paralela (Task Session)" onClick={() => setNewTaskOpen(true)} />}
           {info && <IconButton icon={Sparkles} className="ghost voice-toggle only-desktop" label="Conselho Multi-Modelo (/council)" onClick={() => { setText((prev) => (prev.startsWith('/council ') ? prev : '/council ' + prev)); inputRef.current?.focus(); }} />}
           <IconButton icon={Undo2} className="ghost voice-toggle only-desktop" label="Checkpoints & Desfazer no Workspace" onClick={() => setUndoOpen(true)} />
@@ -2913,7 +2937,10 @@ export default function Chat({ openMore, me }) {
           )}
           {msgSearch && !shownMessages.length && messages.length > 0 && <p className="muted small" style={{ textAlign: 'center', marginTop: 24 }}>{t('chat.noMatches')}</p>}
           {shownMessages.map((m, idx) => (
-            <Message key={m.id} m={m} chatId={current} bot={botsById[m.bot]} botsById={botsById} term={term}
+            <Message key={m.id} m={m} chatId={current}
+              traceId={m.role === 'assistant' ? matchMessageTrace(m, chatTracesList) : ''}
+              onInspectTrace={m.role === 'assistant' ? msgActions.inspectTrace : undefined}
+              bot={botsById[m.bot]} botsById={botsById} term={term}
               onResend={msgActions.resend} onQuote={msgActions.quote} onFork={msgActions.fork} onCorrect={msgActions.correct}
               retryText={retryTexts[idx]} onRetryText={msgActions.retry} />
           ))}
@@ -2929,6 +2956,10 @@ export default function Chat({ openMore, me }) {
             </div>
           )}
           {live && <LiveRun live={live} bot={botsById[live.bot || (info && info.bot) || 'default']} botsById={botsById} term={term}
+            onInspectTrace={() => {
+              const runningTr = chatTracesList.find((tr) => tr.status === 'running');
+              openChatTraces(current, runningTr ? 'run' : 'chat', runningTr?.id || '');
+            }}
             onPromptAnswered={(upd) => setLive((l) => l && { ...l, prompts: (l.prompts || []).map((p) => (p.id === upd.id ? upd : p)) })} />}
         </div>
 
@@ -3091,6 +3122,10 @@ export default function Chat({ openMore, me }) {
             <button className="group-row press" onClick={() => { setShowOpts(false); setNewTaskOpen(true); }}>
               <span className="row-ic ic-schedules"><Layers size={17} /></span>
               <span className="grow"><b>Nova tarefa paralela</b><small className="muted">Roda em segundo plano sem travar o chat</small></span>
+            </button>
+            <button className="group-row press" onClick={() => openChatTraces(info.id, 'chat')}>
+              <span className="row-ic ic-command"><GitFork size={17} /></span>
+              <span className="grow"><b>Grafo e waterfall da conversa</b><small className="muted">Linha do tempo, delegações, tools e custo</small></span>
             </button>
           </div>
           <div className="group">
