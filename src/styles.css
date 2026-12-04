@@ -3725,8 +3725,9 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
   .composer-dock {
     transition: bottom 250ms ease-out;
   }
+  /* same baseline as the dock capsule, so the composer lands exactly where the dock was */
   html.dock-hidden:not(.kb-open) .composer-dock {
-    bottom: calc(env(safe-area-inset-bottom) + 8px);
+    bottom: max(14px, calc(env(safe-area-inset-bottom) - 4px));
   }
 }
 @media (max-width: 820px) and (prefers-reduced-motion: reduce) {
