@@ -2,6 +2,7 @@ export const PROJECT_COLORS = ['#0a84ff', '#30d158', '#ff9f0a', '#ff375f', '#bf5
 export const PROJECT_EMOJIS = ['📁', '🚀', '⚡', '🛠️', '🧠', '📱', '🌐', '🔐', '📦', '🤖', '🎨', '📊'];
 
 export const PROJ_COLLAPSED_KEY = 'acp_proj_collapsed';
+export const PROJ_SECTION_COLLAPSED_KEY = '__section_projects__';
 
 export function slugifyProject(raw = '') {
   const s = String(raw || '')
@@ -129,4 +130,32 @@ export function matchesProjectQuery(project, rawQuery) {
     project?.workdir,
   ];
   return fields.some((v) => String(v || '').toLowerCase().includes(q));
+}
+
+/**
+ * Returns active (non-archived) projects for the dedicated sidebar "Projetos" section,
+ * with live conversation counts derived from the provided chat list.
+ */
+export function summarizeSidebarProjects(projects = [], chats = []) {
+  const counts = new Map();
+  for (const c of chats || []) {
+    const pid = c?.projectId || '';
+    if (!pid) continue;
+    counts.set(pid, (counts.get(pid) || 0) + 1);
+  }
+  return (projects || [])
+    .filter((p) => p && !p.archived)
+    .map((project) => ({
+      project,
+      chatCount: counts.get(project.id) ?? 0,
+    }))
+    .sort((a, b) => Number(Boolean(b.project.pinned)) - Number(Boolean(a.project.pinned)));
+}
+
+/**
+ * Filters a list of conversations to a selected project id (or returns all when empty).
+ */
+export function filterChatsByProject(chats = [], projectId = '') {
+  if (!projectId) return chats || [];
+  return (chats || []).filter((c) => (c?.projectId || '') === projectId);
 }

@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupChatsByProject, hashProjectId, matchesProjectQuery, parseDotEnvText, slugifyProject } from './projects.js';
+import {
+  filterChatsByProject,
+  groupChatsByProject,
+  hashProjectId,
+  matchesProjectQuery,
+  parseDotEnvText,
+  slugifyProject,
+  summarizeSidebarProjects,
+} from './projects.js';
 
 test('slugifyProject normalizes unicode, spaces and limits to 48 chars', () => {
   assert.equal(slugifyProject('Celeste Care'), 'celeste-care');
@@ -61,4 +69,22 @@ test('matchesProjectQuery matches name, repo, branch and path', () => {
   assert.equal(matchesProjectQuery(p, 'pediátrico'), true);
   assert.equal(matchesProjectQuery(p, 'projects/celeste'), true);
   assert.equal(matchesProjectQuery(p, 'nonexistent'), false);
+});
+
+test('summarizeSidebarProjects excludes archived projects, puts pinned first, and counts chats', () => {
+  const projects = [
+    { id: 'a', name: 'Alpha', archived: false, pinned: false },
+    { id: 'b', name: 'Beta', archived: false, pinned: true },
+    { id: 'c', name: 'Old', archived: true, pinned: false },
+  ];
+  const chats = [
+    { id: 'web:1', projectId: 'a' },
+    { id: 'web:2', projectId: 'a' },
+    { id: 'web:3', projectId: 'c' },
+    { id: 'web:4' },
+  ];
+  const res = summarizeSidebarProjects(projects, chats);
+  assert.deepEqual(res.map((x) => [x.project.id, x.chatCount]), [['b', 0], ['a', 2]]);
+  assert.deepEqual(filterChatsByProject(chats, '').map((c) => c.id), ['web:1', 'web:2', 'web:3', 'web:4']);
+  assert.deepEqual(filterChatsByProject(chats, 'a').map((c) => c.id), ['web:1', 'web:2']);
 });

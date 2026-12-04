@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, ChevronRight, Clock, Copy, ChevronLeft, Ellipsis, Flag, FolderGit2, GitBranch, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, ChevronRight, Clock, Copy, ChevronLeft, Ellipsis, Flag, FolderGit2, GitBranch, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
 import { bridge, localCache } from '../api.js';
 import { store, useI18n, useT } from '../i18n.jsx';
 import { MAX_FILE, MessageFiles, PendingFiles, RecordingTimer, SpeakButton, canRecord, hasTTS, pickAudioMime, prepareCallAudio, readAsBase64, setAudioSession, setCallAudioMode, speak, speakAndWait, stopSpeaking, unlockSpeech, useRecorder } from './chatMedia.jsx';
@@ -17,7 +17,7 @@ import { Disclosure, LongPressButton, openContextMenu, useLongPress, useScreen }
 import { openDocument, openImage } from '../viewer.jsx';
 import ChannelMark from '../components/ChannelMark.jsx';
 import { MoveToProjectSheet, ProjectContextSheet, ProjectFormModal, ProjectTile } from '../components/ProjectParts.jsx';
-import { PROJ_COLLAPSED_KEY, groupChatsByProject, projectBranch, projectRepoFullName } from '../lib/projects.js';
+import { PROJ_COLLAPSED_KEY, PROJ_SECTION_COLLAPSED_KEY, filterChatsByProject, projectBranch, projectRepoFullName, summarizeSidebarProjects } from '../lib/projects.js';
 import { channelLabel, chatActivity, chatChannel, isLiveSession, isSessionLocked, linkedChannels, matchesChannel, sessionNotice } from '../lib/chatChannel.js';
 import { formatResetInfo, getProviderLimitStatus, getProviderPickerLimit, isBridgeControlCommand } from '../providerLimits.js';
 
@@ -1748,6 +1748,7 @@ export default function Chat({ openMore, me }) {
   const [projSheetOpen, setProjSheetOpen] = useState(false);
   const [moveChat, setMoveChat] = useState(null);
   const [projForm, setProjForm] = useState(null);
+  const [selectedProjectId, setSelectedProjectId] = useState('');
   const toggleProjGroup = (gid) => {
     haptic(6);
     setProjCollapsed((cur) => {
@@ -1756,6 +1757,11 @@ export default function Chat({ openMore, me }) {
       return next;
     });
   };
+  useEffect(() => {
+    if (!selectedProjectId) return;
+    const exists = (projectsL.data || []).some((p) => p.id === selectedProjectId && !p.archived);
+    if (projectsL.data && !exists) setSelectedProjectId('');
+  }, [projectsL.data, selectedProjectId]);
   useEffect(() => {
     const onProjChanged = () => { projectsL.reload(true); chats.reload(true); };
     window.addEventListener('acp:projects-changed', onProjChanged);
@@ -2521,11 +2527,30 @@ export default function Chat({ openMore, me }) {
     try { await bridge.patchChat(c.id, { archived: !c.archived }); chats.reload(true); } catch (e) { toast(e.message, 'err'); }
   };
   // the drawer list (dozens of rows with icons) only depends on these: keep it out of every keystroke/stream render
-  const chatGroups = useMemo(
-    () => groupChatsByProject(filteredChats, projectsL.data || [], { searching: Boolean(chatSearch.trim()), showArchived }),
-    [filteredChats, projectsL.data, chatSearch, showArchived],
+  const scopeChatsForCounts = useMemo(
+    () => webChats.filter((c) => (showArchived ? Boolean(c.archived) : !c.archived)).filter((c) => matchesChannel(c, activeChan)),
+    [webChats, showArchived, activeChan],
   );
-  const renderChatRow = (c) => (
+  const sidebarProjects = useMemo(
+    () => summarizeSidebarProjects(projectsL.data || [], scopeChatsForCounts),
+    [projectsL.data, scopeChatsForCounts],
+  );
+  const selectedSidebarProject = useMemo(
+    () => (selectedProjectId ? projectsById[selectedProjectId] || null : null),
+    [selectedProjectId, projectsById],
+  );
+  const displayedChats = useMemo(
+    () => filterChatsByProject(filteredChats, selectedProjectId),
+    [filteredChats, selectedProjectId],
+  );
+  const projSectionOpen = !projCollapsed[PROJ_SECTION_COLLAPSED_KEY];
+  const openProjectsHub = () => {
+    setShowList(false);
+    window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { hash: '#/projects' } }));
+  };
+  const renderChatRow = (c) => {
+    const rowProj = !selectedProjectId && c.projectId ? (projectsById[c.projectId] || c.project || null) : null;
+    return (
     <SwipeChatRow
       key={c.id}
       isOpen={swipedId === c.id}
@@ -2550,7 +2575,7 @@ export default function Chat({ openMore, me }) {
           {c.pendingPrompt && <span className="nav-dot err" title={t('prp.pending')} />}
           {!c.pendingPrompt && c.unread && c.id !== current && <span className="nav-dot warn" title={t('chat.unread')} />}
         </span>
-        <small>{chatChannel(c) !== 'web' && (c.running || c.pinned) ? <><ChannelMark chat={c} size={12} /> </> : ''}{c.bot && c.bot !== 'default' && botsById[c.bot] ? <><BotAvatar bot={botsById[c.bot]} size={14} /> {botsById[c.bot].name} · </> : ''}<ProvMark id={c.provider} size={12} /> · {t('chat.msgs', { n: c.totals.runs })} · {f.ago(chatActivity(c))}</small>
+        <small>{rowProj ? <span className="chat-proj-tag"><ProjectTile project={rowProj} size={13} /><span className="ellipsis">{rowProj.name}</span></span> : null}{rowProj ? ' · ' : ''}{chatChannel(c) !== 'web' && (c.running || c.pinned) ? <><ChannelMark chat={c} size={12} /> </> : ''}{c.bot && c.bot !== 'default' && botsById[c.bot] ? <><BotAvatar bot={botsById[c.bot]} size={14} /> {botsById[c.bot].name} · </> : ''}<ProvMark id={c.provider} size={12} /> · {t('chat.msgs', { n: c.totals.runs })} · {f.ago(chatActivity(c))}</small>
       </LongPressButton>
       <div className="chat-item-actions">
         <IconButton icon={FolderGit2} size={13} className="ghost bare" label={t('proj.moveToProject')} onClick={(e) => { e.stopPropagation(); setMoveChat(c); }} />
@@ -2560,45 +2585,12 @@ export default function Chat({ openMore, me }) {
         <IconButton icon={Trash2} size={13} className="ghost bare danger-text" label={t('chat.delete')} onClick={(e) => { e.stopPropagation(); remove(c.id); }} />
       </div>
     </SwipeChatRow>
+    );
+  };
+  const chatRows = useMemo(
+    () => displayedChats.map(renderChatRow),
+    [displayedChats, selectedProjectId, projectsById, swipedId, current, botsById, t], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const hasAnyProjects = (projectsL.data || []).some((p) => !p.archived) || chatGroups.some((g) => g.project);
-  const chatRows = useMemo(() => {
-    if (!hasAnyProjects) return filteredChats.map(renderChatRow);
-    return chatGroups.map((g) => {
-      const open = !projCollapsed[g.id];
-      return (
-        <div key={g.id} className="proj-group">
-          <div className="proj-group-h">
-            <button
-              type="button"
-              className="proj-group-toggle"
-              aria-expanded={open}
-              onClick={() => toggleProjGroup(g.id)}
-            >
-              <ChevronRight size={14} className={'proj-group-chev' + (open ? ' open' : '')} aria-hidden />
-              {g.project ? <ProjectTile project={g.project} size={20} /> : <MessageCircle size={15} className="muted" aria-hidden />}
-              <span className="ellipsis">{g.project ? g.project.name : t('proj.general')}</span>
-              <small className="muted">{g.chats.length}</small>
-            </button>
-            {g.project && (
-              <IconButton
-                icon={Plus}
-                size={15}
-                className="ghost bare small proj-group-add"
-                label={t('proj.newChatIn')}
-                onClick={(e) => { e.stopPropagation(); newChat(g.project.id); }}
-              />
-            )}
-          </div>
-          {open && (
-            <div className="proj-group-list">
-              {g.chats.map(renderChatRow)}
-            </div>
-          )}
-        </div>
-      );
-    });
-  }, [hasAnyProjects, chatGroups, filteredChats, projCollapsed, swipedId, current, botsById, t]); // eslint-disable-line react-hooks/exhaustive-deps
   const clearAllChats = async () => {
     if (!webChats.length) return;
     if (!(await confirm(t('chat.clearAll'), t('chat.clearAllQ', { n: webChats.length }), t('common.delete')))) return;
@@ -2650,28 +2642,114 @@ export default function Chat({ openMore, me }) {
               </div>
             )}
             <ErrorBox error={chats.error} onRetry={() => chats.reload()} />
-            {chatRows}
-            {!chats.loading && !filteredChats.length && !hasAnyProjects && <p className="muted small">{t('chat.none')}</p>}
-            <div className="row proj-sidebar-foot">
-              <button
-                type="button"
-                className="ghost small grow proj-manage-btn"
-                onClick={() => {
-                  setShowList(false);
-                  window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { hash: '#/projects' } }));
-                }}
-              >
-                <FolderGit2 size={14} />
-                <span className="ellipsis">{t('proj.manageProjects')}</span>
-              </button>
-              <IconButton
-                icon={Plus}
-                size={14}
-                className="ghost small"
-                label={t('proj.new')}
-                onClick={() => { setShowList(false); setProjForm({ initial: {} }); }}
-              />
+            <section className="proj-sidebar-sec" aria-label={t('nav.projects')}>
+              <div className="proj-sec-h">
+                <button
+                  type="button"
+                  className="proj-sec-toggle"
+                  aria-expanded={projSectionOpen}
+                  onClick={() => toggleProjGroup(PROJ_SECTION_COLLAPSED_KEY)}
+                >
+                  <ChevronRight size={14} className={'proj-group-chev' + (projSectionOpen ? ' open' : '')} aria-hidden />
+                  <FolderGit2 size={14} className="muted" aria-hidden />
+                  <span className="ellipsis">{t('nav.projects')}</span>
+                  <small className="muted">{sidebarProjects.length}</small>
+                </button>
+                <div className="proj-sec-acts">
+                  <IconButton
+                    icon={Plus}
+                    size={14}
+                    className="ghost bare small proj-group-add"
+                    label={t('proj.new')}
+                    onClick={() => { setShowList(false); setProjForm({ initial: {} }); }}
+                  />
+                  <IconButton
+                    icon={SlidersHorizontal}
+                    size={13}
+                    className="ghost bare small proj-group-add"
+                    label={t('proj.manageProjects')}
+                    onClick={openProjectsHub}
+                  />
+                </div>
+              </div>
+              {projSectionOpen && (
+                <div className="proj-sec-body">
+                  {sidebarProjects.length > 0 ? (
+                    <div className="proj-sec-list">
+                      {sidebarProjects.map(({ project: p, chatCount }) => {
+                        const active = selectedProjectId === p.id;
+                        return (
+                          <div key={p.id} className={'proj-sec-row' + (active ? ' active' : '')}>
+                            <button
+                              type="button"
+                              className="proj-sec-btn"
+                              aria-pressed={active}
+                              onClick={() => {
+                                haptic(6);
+                                setSelectedProjectId((cur) => (cur === p.id ? '' : p.id));
+                              }}
+                            >
+                              <ProjectTile project={p} size={20} />
+                              <span className="ellipsis">{p.name}</span>
+                              <small className="muted proj-sec-cnt">{chatCount}</small>
+                            </button>
+                            <IconButton
+                              icon={Plus}
+                              size={15}
+                              className="ghost bare small proj-group-add"
+                              label={t('proj.newChatIn')}
+                              onClick={(e) => { e.stopPropagation(); newChat(p.id); }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ghost small block proj-sec-empty-btn"
+                      onClick={() => { setShowList(false); setProjForm({ initial: {} }); }}
+                    >
+                      <Plus size={13} /> {t('proj.new')}
+                    </button>
+                  )}
+                  <button type="button" className="ghost small proj-sec-manage" onClick={openProjectsHub}>
+                    <FolderGit2 size={13} />
+                    <span className="ellipsis">{t('proj.manageProjects')}</span>
+                    <ChevronRight size={13} className="muted" aria-hidden />
+                  </button>
+                </div>
+              )}
+            </section>
+            <div className="chat-sec-h">
+              <span className="chat-sec-label">
+                {showArchived ? t('proj.archived') : t('chat.conversations')}
+                <small className="muted">{displayedChats.length}</small>
+              </span>
+              {selectedSidebarProject && (
+                <button
+                  type="button"
+                  className="proj-filter-chip"
+                  title={t('common.close')}
+                  onClick={() => { haptic(6); setSelectedProjectId(''); }}
+                >
+                  <ProjectTile project={selectedSidebarProject} size={14} />
+                  <span className="ellipsis">{selectedSidebarProject.name}</span>
+                  <X size={12} aria-hidden />
+                </button>
+              )}
             </div>
+            {chatRows}
+            {!chats.loading && !displayedChats.length && (
+              <div className="chat-sec-empty">
+                <p className="muted small">{t('chat.none')}</p>
+                {selectedSidebarProject && (
+                  <button type="button" className="ghost small" onClick={() => newChat(selectedSidebarProject.id)}>
+                    <Plus size={13} /> {t('proj.newChatIn')}
+                  </button>
+                )}
+              </div>
+            )}
             {(archivedCount > 0 || showArchived) && (
               <button type="button" className="ghost small block" style={{ marginTop: 6 }} onClick={() => setShowArchived((x) => !x)}>
                 <Archive size={13} /> {showArchived ? t('chat.backToChats') : t('chat.showArchived', { n: archivedCount })}
