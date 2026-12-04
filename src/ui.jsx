@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, RotateCcw, X } from 'lucide-react';
 import { localCache } from './api.js';
 import { store, useI18n, useT } from './i18n.jsx';
+import { canScrollHorizontally, computeVelocity, hasActiveTextSelection, readTranslateXY, releaseDurationMs, rubberBand, shouldSnapDismiss } from './lib/gestures.js';
 
 // ---------- theme: system | light | dark | terminal ----------
 const ThemeCtx = createContext(null);
@@ -173,17 +174,19 @@ function useSwipeDismiss(onClose, bodySel) {
   const bgRef = useRef(null);
   const panelRef = useRef(null);
   const closing = useRef(false);
+  const closeTimerRef = useRef(0);
   const cb = useRef(onClose);
   cb.current = onClose;
 
   const animateOut = useCallback((velocity = 0) => {
     if (closing.current) return;
     closing.current = true;
+    clearTimeout(closeTimerRef.current);
     const panel = panelRef.current, bg = bgRef.current;
     if (!panel || !bg || !isMobile() || reduceMotion()) { cb.current(); return; }
     const h = panel.getBoundingClientRect().height + 40;
-    const cur = new DOMMatrixReadOnly(getComputedStyle(panel).transform).m42 || 0;
-    const ms = Math.max(160, Math.min(320, velocity > 0 ? (h - cur) / velocity : 300));
+    const cur = Math.max(0, readTranslateXY(panel).y);
+    const ms = velocity > 0 ? releaseDurationMs(h - cur, velocity, 150, 320, 280) : 280;
     panel.style.animation = 'none';
     panel.style.transform = `translateY(${cur}px)`;
     void panel.offsetHeight;
@@ -192,22 +195,48 @@ function useSwipeDismiss(onClose, bodySel) {
     bg.style.animation = 'none';
     bg.style.transition = `background-color ${ms}ms linear`;
     bg.style.backgroundColor = 'rgba(0,0,0,0)';
-    setTimeout(() => cb.current(), ms);
+    closeTimerRef.current = setTimeout(() => cb.current(), ms);
   }, []);
 
   useEffect(() => {
     const panel = panelRef.current, bg = bgRef.current;
-    if (!panel || !bg) return;
+    if (!panel || !bg) return undefined;
     let s = null; // gesture state
 
     const start = (e) => {
-      if (closing.current || e.touches.length !== 1 || !isMobile()) return;
+      if (e.touches.length !== 1 || !isMobile()) return;
+      if (hasActiveTextSelection()) return;
       if (e.target.closest('input[type="range"], [data-no-swipe]')) return;
       const t = e.touches[0];
       const body = bodySel ? panel.querySelector(bodySel) : null;
-      s = { x0: t.clientX, y0: t.clientY, dragging: false, locked: false,
-        scroller: bodySel ? (body && body.contains(e.target) ? body : null) : panel,
-        h: panel.getBoundingClientRect().height, samples: [[t.clientY, e.timeStamp]] };
+      const onHandle = Boolean(e.target.closest('.sheet-grab, .sheet-h, .modal-h'));
+      // Interruptible: catching the sheet mid-close or mid-snap-back freezes it at its exact live Y.
+      const liveY = readTranslateXY(panel).y;
+      const caughtMidFlight = closing.current || liveY > 2;
+      if (closing.current) {
+        clearTimeout(closeTimerRef.current);
+        closing.current = false;
+      }
+      if (caughtMidFlight) {
+        panel.style.animation = 'none';
+        bg.style.animation = 'none';
+        panel.style.transition = 'none';
+        bg.style.transition = 'none';
+        panel.style.transform = `translateY(${liveY}px)`;
+      }
+      s = {
+        x0: t.clientX,
+        y0: t.clientY,
+        baseY: caughtMidFlight ? Math.max(0, liveY) : 0,
+        y: caughtMidFlight ? Math.max(0, liveY) : 0,
+        dragging: caughtMidFlight,
+        locked: false,
+        onHandle,
+        scroller: onHandle ? null : (bodySel ? (body && body.contains(e.target) ? body : null) : panel),
+        h: Math.max(120, panel.getBoundingClientRect().height),
+        samples: [[t.clientY, e.timeStamp]],
+      };
+      if (caughtMidFlight) panel.classList.add('dragging');
     };
     const move = (e) => {
       if (!s) return;
@@ -216,48 +245,60 @@ function useSwipeDismiss(onClose, bodySel) {
       if (!s.dragging) {
         if (s.locked) return;
         if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-        if (Math.abs(dx) > Math.abs(dy)) { s.locked = true; return; } // horizontal: leave it alone
+        if (Math.abs(dx) > Math.abs(dy)) {
+          s.locked = true;
+          return;
+        }
+        if (canScrollHorizontally(e.target, panel, dx) && Math.abs(dx) > Math.abs(dy) * 0.7) {
+          s.locked = true;
+          return;
+        }
         const atTop = !s.scroller || s.scroller.scrollTop <= 0;
         if (dy > 0 && atTop) {
-          s.dragging = true; s.y0 = t.clientY; // start from here so the sheet doesn't jump
+          s.dragging = true; s.y0 = t.clientY;
           panel.style.animation = 'none'; bg.style.animation = 'none';
           panel.style.transition = 'none'; bg.style.transition = 'none';
           panel.classList.add('dragging');
         } else if (!s.scroller && dy < 0) {
           s.dragging = true; s.y0 = t.clientY;
-          panel.style.animation = 'none'; panel.style.transition = 'none';
+          panel.style.animation = 'none'; bg.style.animation = 'none';
+          panel.style.transition = 'none'; bg.style.transition = 'none';
+          panel.classList.add('dragging');
         } else {
-          // content is scrolling; if it hits the top while the finger goes down, hand off to the drag
+          // Content is scrolling; when it hits the top while pulling down, seamlessly hand off.
           if (s.scroller && s.scroller.scrollTop <= 0 && dy > 0) { s.y0 = t.clientY; }
           return;
         }
       }
       if (e.cancelable) e.preventDefault();
-      let y = t.clientY - s.y0;
-      if (y < 0) y = -Math.pow(-y, 0.6); // rubber band upwards
+      let y = s.baseY + (t.clientY - s.y0);
+      if (y < 0) y = -rubberBand(-y, s.h, 0.35);
       panel.style.transform = `translateY(${y}px)`;
       const p = Math.max(0, Math.min(1, y / Math.min(s.h, window.innerHeight)));
       bg.style.backgroundColor = `rgba(0,0,0,${SCRIM * (1 - p)})`;
       s.y = y;
       s.samples.push([t.clientY, e.timeStamp]);
-      if (s.samples.length > 6) s.samples.shift();
+      if (s.samples.length > 8) s.samples.shift();
     };
     const end = (e) => {
       if (!s) return;
       const g = s; s = null;
       if (!g.dragging) return;
       panel.classList.remove('dragging');
-      // flick velocity over the last ~100ms of movement; a pause before lifting the finger means no flick
-      const [yl, tl] = g.samples[g.samples.length - 1];
-      const recent = g.samples.filter(([, ts]) => tl - ts <= 100);
-      const [y1, t1] = recent[0];
-      const v = e.timeStamp - tl < 150 && tl > t1 ? (yl - y1) / (tl - t1) : 0; // px/ms, + = down
+      const v = computeVelocity(g.samples, e.timeStamp, 100, 150); // px/ms, + = down
       const y = g.y || 0;
       const h = Math.min(g.h, window.innerHeight);
-      if (y > 0 && (y > h * 0.25 || v > 0.5) && v > -0.2) { animateOut(Math.max(v, 1)); return; }
-      panel.style.transition = 'transform 420ms cubic-bezier(.22, 1.2, .36, 1)';
+      if (shouldSnapDismiss({ offset: y, size: h, velocity: v, distanceRatio: 0.25, velocityThreshold: 0.45, minFlickDistance: 24, reverseCancelVelocity: -0.2 })) {
+        haptic(6);
+        animateOut(Math.max(v, 0.8));
+        return;
+      }
+      const reduced = reduceMotion();
+      const ms = reduced ? 160 : releaseDurationMs(Math.abs(y), v, 180, 320, 260);
+      const curve = reduced ? 'ease-out' : 'cubic-bezier(.32, .72, 0, 1)';
+      panel.style.transition = `transform ${ms}ms ${curve}`;
       panel.style.transform = 'translateY(0)';
-      bg.style.transition = 'background-color 300ms ease-out';
+      bg.style.transition = `background-color ${ms}ms ease-out`;
       bg.style.backgroundColor = `rgba(0,0,0,${SCRIM})`;
     };
 
@@ -265,10 +306,10 @@ function useSwipeDismiss(onClose, bodySel) {
     panel.addEventListener('touchmove', move, { passive: false });
     panel.addEventListener('touchend', end);
     panel.addEventListener('touchcancel', end);
-    // swiping on the dimmed backdrop shouldn't scroll the page behind
     const block = (e) => { if (e.target === bg && e.cancelable) e.preventDefault(); };
     bg.addEventListener('touchmove', block, { passive: false });
     return () => {
+      clearTimeout(closeTimerRef.current);
       panel.removeEventListener('touchstart', start); panel.removeEventListener('touchmove', move);
       panel.removeEventListener('touchend', end); panel.removeEventListener('touchcancel', end);
       bg.removeEventListener('touchmove', block);

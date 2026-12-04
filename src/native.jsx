@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { ChevronRight, Plus } from 'lucide-react';
 import { Sheet, haptic } from './ui.jsx';
 import { useT } from './i18n.jsx';
+import { computeVelocity, rubberBand } from './lib/gestures.js';
 
 const MOBILE_Q = '(max-width: 820px)';
 export function useIsMobile() {
@@ -81,10 +82,16 @@ const ACTION_W = 76;
 export function ListRow({ leading, title, badges, subtitle, trailing, onOpen, swipe = [], onLongPress, className = '' }) {
   const id = useRef(Math.random().toString(36).slice(2));
   const rowRef = useRef(null);
-  const [dx, setDx] = useState(0);
+  const btnRef = useRef(null);
   const [isOpen, setOpen] = useState(false);
-  const st = useRef(null);
+  const openRef = useRef(isOpen);
+  openRef.current = isOpen;
   const max = swipe.length * ACTION_W;
+  const maxRef = useRef(max);
+  maxRef.current = max;
+  const lpCbRef = useRef(onLongPress);
+  lpCbRef.current = onLongPress;
+  const st = useRef(null);
 
   useEffect(() => {
     const on = (e) => { if (e.detail !== id.current) setOpen(false); };
@@ -93,61 +100,94 @@ export function ListRow({ leading, title, badges, subtitle, trailing, onOpen, sw
   }, []);
 
   const open = () => { setOpen(true); haptic(10); window.dispatchEvent(new CustomEvent(SWIPE_EVT, { detail: id.current })); };
-  const start = (e) => {
-    if (e.touches.length !== 1) return;
-    const p = e.touches[0];
-    st.current = { x0: p.clientX, y0: p.clientY, base: isOpen ? -max : 0, dragging: false, locked: false, moved: false };
-    if (onLongPress) {
-      st.current.lp = setTimeout(() => {
-        const s = st.current;
-        if (!s || s.moved) return;
-        s.longPressed = true; haptic(12);
-        onLongPress(rowRef.current.getBoundingClientRect());
-      }, 450);
-    }
-  };
-  const move = (e) => {
-    const s = st.current;
-    if (!s) return;
-    const p = e.touches[0];
-    const mx = p.clientX - s.x0, my = p.clientY - s.y0;
-    if (Math.abs(mx) > 6 || Math.abs(my) > 6) { s.moved = true; clearTimeout(s.lp); }
-    if (s.locked || !max) return;
-    if (!s.dragging) {
-      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
-      if (Math.abs(my) > Math.abs(mx) || (!isOpen && mx > 0)) { s.locked = true; return; }
-      s.dragging = true;
-    }
-    if (e.cancelable) e.preventDefault();
-    const next = s.base + mx;
-    setDx(Math.max(-max - 24, Math.min(0, next)));
-  };
-  const end = () => {
-    const s = st.current;
-    st.current = null;
-    if (!s) return;
-    clearTimeout(s.lp);
-    if (s.dragging) { if (dx < -max / 2) { if (!isOpen) open(); } else setOpen(false); }
-    setDx(0);
-    if (s.longPressed) s.suppressClick = true;
-    if (s.longPressed || s.dragging) { rowRef.current.dataset.suppress = '1'; setTimeout(() => { if (rowRef.current) delete rowRef.current.dataset.suppress; }, 350); }
-  };
+
   useEffect(() => {
-    // non-passive move so a sideways drag doesn't also scroll the page
     const el = rowRef.current;
     if (!el) return undefined;
+    const applyTransform = (x, dragging) => {
+      const btn = btnRef.current;
+      if (!btn) return;
+      btn.style.transition = dragging ? 'none' : '';
+      btn.style.transform = x ? `translateX(${x}px)` : '';
+      el.classList.toggle('swiping', Boolean(x) || openRef.current);
+    };
+    const start = (e) => {
+      if (e.touches.length !== 1) return;
+      const p = e.touches[0];
+      const curOpen = openRef.current;
+      const curMax = maxRef.current;
+      st.current = { x0: p.clientX, y0: p.clientY, base: curOpen ? -curMax : 0, pos: curOpen ? -curMax : 0, dragging: false, locked: false, moved: false, samples: [[p.clientX, e.timeStamp]] };
+      if (lpCbRef.current) {
+        st.current.lp = setTimeout(() => {
+          const s = st.current;
+          if (!s || s.moved) return;
+          s.longPressed = true; haptic(12);
+          lpCbRef.current?.(el.getBoundingClientRect());
+        }, 450);
+      }
+    };
+    const move = (e) => {
+      const s = st.current;
+      if (!s) return;
+      const p = e.touches[0];
+      const mx = p.clientX - s.x0, my = p.clientY - s.y0;
+      if (Math.abs(mx) > 6 || Math.abs(my) > 6) { s.moved = true; clearTimeout(s.lp); }
+      const curMax = maxRef.current;
+      if (s.locked || !curMax) return;
+      if (!s.dragging) {
+        if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+        if (Math.abs(my) > Math.abs(mx) || (!openRef.current && mx > 0)) { s.locked = true; return; }
+        s.dragging = true;
+        s.x0 = p.clientX;
+      }
+      if (e.cancelable) e.preventDefault();
+      let next = s.base + (p.clientX - s.x0);
+      if (next > 0) next = rubberBand(next, 90, 0.25);
+      else if (next < -curMax) next = -curMax - rubberBand(-next - curMax, 120, 0.45);
+      s.pos = next;
+      s.samples.push([p.clientX, e.timeStamp]);
+      if (s.samples.length > 8) s.samples.shift();
+      applyTransform(next, true);
+    };
+    const end = (e) => {
+      const s = st.current;
+      st.current = null;
+      if (!s) return;
+      clearTimeout(s.lp);
+      const curMax = maxRef.current;
+      if (s.dragging) {
+        const v = computeVelocity(s.samples, e.timeStamp, 100, 150); // negative = left (open)
+        const shouldOpen = s.pos < -curMax * 0.45 || (v < -0.45 && s.pos < -18);
+        const shouldClose = v > 0.45 && s.pos > -curMax + 18;
+        const nextOpen = shouldClose ? false : shouldOpen;
+        applyTransform(nextOpen ? -curMax : 0, false);
+        if (nextOpen) { if (!openRef.current) open(); } else setOpen(false);
+      }
+      if (s.longPressed || s.dragging) {
+        el.dataset.suppress = '1';
+        setTimeout(() => { if (el) delete el.dataset.suppress; }, 350);
+      }
+    };
+    el.addEventListener('touchstart', start, { passive: true });
     el.addEventListener('touchmove', move, { passive: false });
-    return () => el.removeEventListener('touchmove', move);
-  });
+    el.addEventListener('touchend', end);
+    el.addEventListener('touchcancel', end);
+    return () => {
+      clearTimeout(st.current?.lp);
+      el.removeEventListener('touchstart', start);
+      el.removeEventListener('touchmove', move);
+      el.removeEventListener('touchend', end);
+      el.removeEventListener('touchcancel', end);
+    };
+  }, []);
 
-  const offset = st.current?.dragging ? dx : (isOpen ? -max : 0);
   const click = (e) => {
     if (rowRef.current?.dataset.suppress) { e.preventDefault(); return; }
     if (isOpen) { setOpen(false); return; }
     onOpen?.();
   };
   return (
-    <div ref={rowRef} className={'nrow-wrap ' + (offset ? 'swiping ' : '') + className} onTouchStart={start} onTouchEnd={end} onTouchCancel={end}
+    <div ref={rowRef} className={'nrow-wrap ' + (isOpen ? 'swiping ' : '') + className}
       onContextMenu={onLongPress ? (e) => { e.preventDefault(); onLongPress(rowRef.current.getBoundingClientRect()); } : undefined}>
       {max > 0 && (
         <div className="nrow-actions" aria-hidden={!isOpen} style={{ width: max }}>
@@ -159,8 +199,8 @@ export function ListRow({ leading, title, badges, subtitle, trailing, onOpen, sw
           ))}
         </div>
       )}
-      <button type="button" className="nrow press" onClick={click}
-        style={{ transform: offset ? `translateX(${offset}px)` : undefined, transition: st.current?.dragging ? 'none' : undefined }}>
+      <button ref={btnRef} type="button" className="nrow press" onClick={click}
+        style={{ transform: isOpen ? `translateX(${-max}px)` : undefined }}>
         {leading && <span className="nrow-lead">{leading}</span>}
         <span className="nrow-text">
           <span className="nrow-title"><b className="ellipsis">{title}</b>{badges}</span>

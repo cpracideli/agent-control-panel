@@ -21,6 +21,7 @@ import { PROJ_COLLAPSED_KEY, PROJ_SECTION_COLLAPSED_KEY, filterChatsByProject, p
 import { channelLabel, chatActivity, chatChannel, isLiveSession, isSessionLocked, linkedChannels, matchesChannel, sessionNotice } from '../lib/chatChannel.js';
 import { formatResetInfo, getProviderLimitStatus, getProviderPickerLimit, isBridgeControlCommand } from '../providerLimits.js';
 import { matchMessageTrace } from '../lib/traceTree.js';
+import { canScrollHorizontally, computeVelocity, hasActiveTextSelection, readTranslateXY, releaseDurationMs, rubberBand, shouldSnapDismiss } from '../lib/gestures.js';
 
 const LAST_CHAT_KEY = 'acp_last_chat';
 const EMPTY_DRAFTS_KEY = 'acp_empty_chat_drafts';
@@ -32,49 +33,86 @@ const chatFromHash = () => {
 };
 
 // Swipe-left gesture on mobile chat list rows to reveal Rename & Delete actions without closing the drawer.
+// Direct DOM transform writes (no React state per move) + velocity fling + rubber-band.
 function SwipeChatRow({ isOpen, onOpen, onClose, onRename, onDelete, className, children }) {
-  const [dx, setDx] = useState(0);
+  const rowRef = useRef(null);
+  const trackRef = useRef(null);
+  const openRef = useRef(isOpen);
+  openRef.current = isOpen;
+  const cbRef = useRef({ onOpen, onClose });
+  cbRef.current = { onOpen, onClose };
   const st = useRef(null);
   const MAX = 112;
-  const offset = st.current?.dragging ? dx : (isOpen ? -MAX : 0);
 
-  const onTouchStart = (e) => {
-    if (e.touches.length !== 1) return;
-    const t = e.touches[0];
-    st.current = { x0: t.clientX, y0: t.clientY, base: isOpen ? -MAX : 0, dragging: false, locked: false };
-  };
-  const onTouchMove = (e) => {
-    const s = st.current;
-    if (!s || s.locked) return;
-    const t = e.touches[0];
-    const mx = t.clientX - s.x0, my = t.clientY - s.y0;
-    if (!s.dragging) {
-      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
-      if (Math.abs(my) > Math.abs(mx) || (!isOpen && mx > 0)) { s.locked = true; return; }
-      s.dragging = true;
-    }
-    e.stopPropagation();
-    const next = Math.max(-MAX - 16, Math.min(0, s.base + mx));
-    setDx(next);
-  };
-  const onTouchEnd = (e) => {
-    const s = st.current;
-    if (!s) return;
-    if (s.dragging) {
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return undefined;
+    const apply = (x, dragging) => {
+      const tr = trackRef.current;
+      if (!tr) return;
+      tr.style.transition = dragging ? 'none' : 'transform 220ms cubic-bezier(.32, .72, 0, 1)';
+      tr.style.transform = x ? `translateX(${x}px)` : '';
+      row.classList.toggle('swiping', Boolean(x) || openRef.current);
+    };
+    const start = (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const base = openRef.current ? -MAX : 0;
+      st.current = { x0: t.clientX, y0: t.clientY, base, pos: base, dragging: false, locked: false, samples: [[t.clientX, e.timeStamp]] };
+    };
+    const move = (e) => {
+      const s = st.current;
+      if (!s || s.locked) return;
+      const t = e.touches[0];
+      const mx = t.clientX - s.x0, my = t.clientY - s.y0;
+      if (!s.dragging) {
+        if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+        if (Math.abs(my) > Math.abs(mx) || (!openRef.current && mx > 0)) { s.locked = true; return; }
+        s.dragging = true;
+        s.x0 = t.clientX;
+      }
+      if (e.cancelable) e.preventDefault();
       e.stopPropagation();
-      if (dx < -MAX / 2) { if (!isOpen) haptic(10); onOpen(); } else onClose();
-    }
-    st.current = null;
-    setDx(0);
-  };
+      let next = s.base + (t.clientX - s.x0);
+      if (next > 0) next = rubberBand(next, 80, 0.2);
+      else if (next < -MAX) next = -MAX - rubberBand(-next - MAX, 100, 0.4);
+      s.pos = next;
+      s.samples.push([t.clientX, e.timeStamp]);
+      if (s.samples.length > 8) s.samples.shift();
+      apply(next, true);
+    };
+    const end = (e) => {
+      const s = st.current;
+      st.current = null;
+      if (!s || !s.dragging) return;
+      e.stopPropagation();
+      const v = computeVelocity(s.samples, e.timeStamp, 100, 150);
+      const shouldOpen = s.pos < -MAX * 0.45 || (v < -0.45 && s.pos < -18);
+      const shouldClose = v > 0.45 && s.pos > -MAX + 18;
+      const nextOpen = shouldClose ? false : shouldOpen;
+      apply(nextOpen ? -MAX : 0, false);
+      if (nextOpen) { if (!openRef.current) haptic(10); cbRef.current.onOpen(); }
+      else cbRef.current.onClose();
+    };
+    row.addEventListener('touchstart', start, { passive: true });
+    row.addEventListener('touchmove', move, { passive: false });
+    row.addEventListener('touchend', end);
+    row.addEventListener('touchcancel', end);
+    return () => {
+      row.removeEventListener('touchstart', start);
+      row.removeEventListener('touchmove', move);
+      row.removeEventListener('touchend', end);
+      row.removeEventListener('touchcancel', end);
+    };
+  }, []);
 
   return (
-    <div className={'swipe-row ' + (offset ? 'swiping ' : '') + (className || '')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd}>
+    <div ref={rowRef} className={'swipe-row ' + (isOpen ? 'swiping ' : '') + (className || '')}>
       <div className="swipe-actions only-mobile" aria-hidden={!isOpen}>
         <button type="button" className="swipe-btn edit" onClick={(e) => { e.stopPropagation(); onClose(); onRename(); }} aria-label="Renomear"><Pencil size={16} /></button>
         <button type="button" className="swipe-btn del" onClick={(e) => { e.stopPropagation(); onClose(); onDelete(); }} aria-label="Apagar"><Trash2 size={16} /></button>
       </div>
-      <div className="swipe-track" style={{ transform: offset ? `translateX(${offset}px)` : undefined, transition: st.current?.dragging ? 'none' : 'transform 200ms cubic-bezier(.32, .72, 0, 1)' }}>
+      <div ref={trackRef} className="swipe-track" style={{ transform: isOpen ? `translateX(${-MAX}px)` : undefined, transition: 'transform 220ms cubic-bezier(.32, .72, 0, 1)' }}>
         {children}
       </div>
     </div>
@@ -2136,66 +2174,169 @@ export default function Chat({ openMore, me }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // Claude-style drawer gesture: drag right anywhere on the conversation to open, left to close; the page
-  // follows the finger. A touch that starts at the very left edge is claimed so iOS doesn't treat it as "back".
+  // Mobile drawer gesture: drag right from the left edge (<= 40px) to open, drag left anywhere on
+  // scrim/page/open space to close. Tracks 1:1 with linked scrim/list opacity, rubber-band past edges,
+  // velocity-aware fling, and mid-flight interruptibility without conflicting with text selection or scroll.
   useEffect(() => {
     const root = rootRef.current, main = mainRef.current;
     if (!root || !main) return undefined;
     const list = root.querySelector('.chat-list');
+    const scrim = root.querySelector('.chat-scrim');
     const mobile = () => window.matchMedia('(max-width: 820px)').matches;
+    const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const W = () => Math.min(window.innerWidth * 0.8, 340);
+    const EDGE_PX = 40;
     let s = null;
+    let settleTimer = 0;
+
     const paint = (x) => {
       const w = W();
+      const p = Math.max(0, Math.min(1, x / w));
       main.style.transform = x ? `translateX(${x}px)` : 'translateX(0)';
-      main.style.borderRadius = Math.round(Math.min(1, x / w) * 44) + 'px';
-      list.style.opacity = String(Math.min(1, x / w));
+      main.style.borderRadius = Math.round(p * 44) + 'px';
+      if (list) list.style.opacity = String(p);
+      if (scrim) scrim.style.opacity = String(p);
     };
-    const clear = () => { root.classList.remove('dragging'); main.style.transform = ''; main.style.borderRadius = ''; list.style.opacity = ''; };
+    const clearInline = () => {
+      root.classList.remove('dragging');
+      main.style.transition = '';
+      main.style.transform = '';
+      main.style.borderRadius = '';
+      if (list) { list.style.transition = ''; list.style.opacity = ''; }
+      if (scrim) { scrim.style.transition = ''; scrim.style.opacity = ''; }
+    };
     const start = (e) => {
       if (!mobile() || e.touches.length !== 1) { s = null; return; }
+      if (document.documentElement.classList.contains('in-call')) { s = null; return; }
+      if (hasActiveTextSelection()) { s = null; return; }
+      if (e.target.closest?.('.sheet-bg, .modal-bg, .ctx-bg, .iv-bg, .doc-bg, .gsearch-bg, .asheet-bg, .call-screen')) { s = null; return; }
       const p = e.touches[0];
-      if (p.clientX < 24 && !openRef.current) e.preventDefault();
-      // horizontal scrollers and the text box keep their own sideways gestures
-      if (p.clientX >= 24 && e.target.closest?.('.table-wrap, .pending-files, textarea, pre, .rec-body, .mic-hold')) { s = null; return; }
-      // with the drawer open, a sideways swipe on a conversation row reveals its actions instead of closing the drawer
-      if (openRef.current && e.target.closest?.('.swipe-row')) { s = null; return; }
-      s = { x: p.clientX, y: p.clientY, open: openRef.current, drag: false, pos: openRef.current ? W() : 0 };
+      const liveX = readTranslateXY(main).x;
+      const caughtMidFlight = Boolean(settleTimer) && liveX > 2 && liveX < W() - 2;
+
+      if (!openRef.current && !caughtMidFlight) {
+        // Open only from the left edge so messages keep text selection & horizontal gestures untouched.
+        if (p.clientX > EDGE_PX) { s = null; return; }
+        if (e.target.closest?.('.selectable, textarea, input[type="range"], .rec-body, .mic-hold')) { s = null; return; }
+        // Prevent Safari edge-back only when not touching an interactive button (e.g. Menu button).
+        if (p.clientX < 18 && !e.target.closest?.('button, a, input, textarea, [role="button"]') && e.cancelable) {
+          e.preventDefault();
+        }
+      } else if (openRef.current && !caughtMidFlight) {
+        // With the drawer open, a sideways swipe on a conversation row reveals its actions instead of closing.
+        if (e.target.closest?.('.swipe-row, input, textarea')) { s = null; return; }
+      }
+
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = 0;
+      }
+      const w = W();
+      const basePos = caughtMidFlight ? liveX : (openRef.current ? w : 0);
+      if (caughtMidFlight) {
+        root.classList.add('dragging');
+        main.style.transition = 'none';
+        if (list) list.style.transition = 'none';
+        if (scrim) scrim.style.transition = 'none';
+        paint(basePos);
+      }
+      s = {
+        x0: p.clientX,
+        y0: p.clientY,
+        open: openRef.current,
+        drag: caughtMidFlight,
+        base: basePos,
+        pos: basePos,
+        target: e.target,
+        samples: [[p.clientX, e.timeStamp]],
+      };
     };
     const move = (e) => {
       if (!s) return;
       const p = e.touches[0];
-      const dx = p.clientX - s.x, dy = p.clientY - s.y;
+      const dx = p.clientX - s.x0, dy = p.clientY - s.y0;
       if (!s.drag) {
         if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { s = null; return; }
-        if (Math.abs(dx) < 10) return;
+        if (Math.abs(dx) < 8) return;
         if ((!s.open && dx < 0) || (s.open && dx > 0)) { s = null; return; }
-        s.drag = true; s.x = p.clientX; root.classList.add('dragging');
+        if (!s.open && canScrollHorizontally(s.target, root, dx)) { s = null; return; }
+        s.drag = true;
+        s.x0 = p.clientX;
+        root.classList.add('dragging');
+        main.style.transition = 'none';
+        if (list) list.style.transition = 'none';
+        if (scrim) scrim.style.transition = 'none';
       }
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       const w = W();
-      s.pos = Math.max(0, Math.min(w, (s.open ? w : 0) + (p.clientX - s.x)));
-      paint(s.pos);
+      let raw = s.base + (p.clientX - s.x0);
+      if (raw > w) raw = w + rubberBand(raw - w, w, 0.25);
+      else if (raw < 0) raw = -rubberBand(-raw, w, 0.15);
+      s.pos = raw;
+      s.samples.push([p.clientX, e.timeStamp]);
+      if (s.samples.length > 8) s.samples.shift();
+      paint(Math.max(0, raw));
     };
-    const end = () => {
+    const end = (e) => {
       if (!s) return;
-      const { drag, pos, open } = s; s = null;
-      if (!drag) return;
+      const g = s; s = null;
+      if (!g.drag) return;
       const w = W();
-      const next = open ? pos > w * 0.7 : pos > w * 0.25;
-      requestAnimationFrame(() => { clear(); setShowList(next); });
+      const clamped = Math.max(0, Math.min(w, g.pos));
+      const v = computeVelocity(g.samples, e.timeStamp, 100, 150); // + = right (open), - = left (close)
+      let next;
+      if (g.open) {
+        const closedDist = w - clamped;
+        const shouldClose = shouldSnapDismiss({
+          offset: closedDist,
+          size: w,
+          velocity: -v,
+          distanceRatio: 0.30,
+          velocityThreshold: 0.45,
+          minFlickDistance: 24,
+          reverseCancelVelocity: -0.2,
+        });
+        next = !shouldClose;
+      } else {
+        next = shouldSnapDismiss({
+          offset: clamped,
+          size: w,
+          velocity: v,
+          distanceRatio: 0.32,
+          velocityThreshold: 0.45,
+          minFlickDistance: 24,
+          reverseCancelVelocity: -0.2,
+        });
+      }
+      const targetX = next ? w : 0;
+      const isReduced = reduced();
+      const ms = isReduced ? 120 : releaseDurationMs(Math.abs(targetX - clamped), v, 160, 320, 260);
+      const curve = isReduced ? 'ease-out' : 'cubic-bezier(.32, .72, 0, 1)';
+      root.classList.remove('dragging');
+      main.style.transition = `transform ${ms}ms ${curve}, border-radius ${ms}ms ${curve}`;
+      if (list) list.style.transition = `opacity ${ms}ms ease`;
+      if (scrim) scrim.style.transition = `opacity ${ms}ms ease`;
+      paint(targetX);
+      if (next !== g.open) haptic(8);
+      settleTimer = setTimeout(() => {
+        settleTimer = 0;
+        setShowList(next);
+        requestAnimationFrame(clearInline);
+      }, ms);
     };
     root.addEventListener('touchstart', start, { passive: false });
     root.addEventListener('touchmove', move, { passive: false });
     root.addEventListener('touchend', end);
     root.addEventListener('touchcancel', end);
     return () => {
+      clearTimeout(settleTimer);
+      clearInline();
       root.removeEventListener('touchstart', start); root.removeEventListener('touchmove', move);
       root.removeEventListener('touchend', end); root.removeEventListener('touchcancel', end);
     };
   }, []);
   // Drag the conversation to the LEFT to peek at every message's date and time; it springs back on release.
-  // Only leftward drags are taken, so the drawer (opened by dragging right / from the left edge) is untouched.
+  // Only leftward drags are taken, so the drawer (opened from the left edge) is untouched.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return undefined;
@@ -2204,9 +2345,10 @@ export default function Chat({ openMore, me }) {
     const set = (x) => el.style.setProperty('--reveal', x + 'px');
     const start = (e) => {
       if (e.touches.length !== 1 || openRef.current) { s = null; return; }
+      if (hasActiveTextSelection()) { s = null; return; }
       const p = e.touches[0];
-      if (p.clientX < 24 || e.target.closest?.('.table-wrap, .pending-files, pre, textarea, input, .rec-body, .mic-hold, .vn, .msg-img')) { s = null; return; }
-      s = { x: p.clientX, y: p.clientY, drag: false };
+      if (p.clientX < 40 || e.target.closest?.('.selectable, .table-wrap, .pending-files, pre, textarea, input, .rec-body, .mic-hold, .vn, .msg-img')) { s = null; return; }
+      s = { x: p.clientX, y: p.clientY, target: e.target, drag: false };
     };
     const move = (e) => {
       if (!s) return;
@@ -2215,13 +2357,14 @@ export default function Chat({ openMore, me }) {
       if (!s.drag) {
         if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) { s = null; return; }
         if (dx > -8) { if (dx > 8) s = null; return; }
+        if (canScrollHorizontally(s.target, el, dx)) { s = null; return; }
         s.drag = true; s.x = p.clientX; clearTimeout(settle); el.classList.remove('settling'); el.classList.add('revealing');
       }
       // no stopPropagation: the message's long-press needs this move to cancel itself (the drawer
       // handler already ignores leftward drags while closed)
       if (e.cancelable) e.preventDefault();
       const d = Math.min(0, p.clientX - s.x);
-      set(d > -MAX ? d : -MAX - Math.pow(-d - MAX, 0.6)); // rubber band past the time column
+      set(d > -MAX ? d : -MAX - rubberBand(-d - MAX, 120, 0.4)); // rubber band past the time column
     };
     const end = () => {
       if (!s) return;

@@ -5,6 +5,7 @@
 // - switching tabs is instant (as on iOS); the dock lens slides to the new tab
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { haptic } from './ui.jsx';
+import { canScrollHorizontally, computeVelocity, hasActiveTextSelection, readTranslateXY, releaseDurationMs, shouldSnapDismiss } from './lib/gestures.js';
 
 const DUR = 420;
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -171,64 +172,114 @@ export function useEdgeBack(layerRef, { enabled, onPop }) {
     const layer = layerRef.current;
     if (!layer || !enabled) return undefined;
     let s = null;
+    let settleTimer = 0;
+    let activeCleanup = null;
     const parts = () => {
       const screens = layer.querySelectorAll(':scope > .screen');
       return { topEl: screens[screens.length - 1], under: screens[screens.length - 2] };
     };
+    const resetStyles = (topEl, under) => {
+      layer.classList.remove('edge-dragging');
+      for (const el of [topEl, under]) {
+        if (!el) continue;
+        el.style.transition = '';
+        el.style.transform = '';
+      }
+      under?.classList.remove('under-visible');
+    };
     const start = (e) => {
       if (e.touches.length !== 1) return;
+      if (document.documentElement.classList.contains('in-call')) return;
+      if (hasActiveTextSelection()) return;
       const p = e.touches[0];
-      if (p.clientX > 24) return;
-      if (e.target.closest?.('.sheet-bg, .modal-bg, .ctx-bg, .iv-bg, .doc-bg, .gsearch-bg')) return;
-      if (e.cancelable) e.preventDefault(); // claim the edge so iOS Safari doesn't run its own back swipe
+      if (p.clientX > 28) return;
+      if (e.target.closest?.('.sheet-bg, .modal-bg, .ctx-bg, .iv-bg, .doc-bg, .gsearch-bg, .asheet-bg, input[type="range"], [data-no-edge-back]')) return;
       const { topEl, under } = parts();
       if (!topEl || !under) return;
-      s = { x0: p.clientX, y0: p.clientY, topEl, under, drag: false, samples: [[p.clientX, e.timeStamp]] };
+      // Chat owns the left-edge gesture for its conversations drawer (it has no stack back bar).
+      if (topEl.dataset?.screen === 'chat') return;
+      // Claim the very left edge so iOS Safari doesn't start its own back swipe,
+      // but never cancel taps on interactive controls like the Back button.
+      if (p.clientX < 18 && !e.target.closest?.('button, a, input, textarea, select, [role="button"]') && e.cancelable) {
+        e.preventDefault();
+      }
+      const liveX = readTranslateXY(topEl).x;
+      const caughtMidFlight = Boolean(settleTimer) && liveX > 2;
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = 0;
+        activeCleanup = null;
+      }
+      if (caughtMidFlight) {
+        topEl.style.transition = 'none';
+        under.style.transition = 'none';
+        topEl.style.transform = `translateX(${liveX}px)`;
+      }
+      s = {
+        x0: p.clientX,
+        y0: p.clientY,
+        baseX: caughtMidFlight ? liveX : 0,
+        x: caughtMidFlight ? liveX : 0,
+        topEl,
+        under,
+        target: e.target,
+        drag: caughtMidFlight,
+        samples: [[p.clientX, e.timeStamp]],
+      };
     };
     const move = (e) => {
       if (!s) return;
       const p = e.touches[0];
       const dx = p.clientX - s.x0, dy = p.clientY - s.y0;
       if (!s.drag) {
-        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { s = null; return; }
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { s = null; return; }
         if (dx < 8) return;
+        if (canScrollHorizontally(s.target, layer, dx)) { s = null; return; }
         s.drag = true;
+        s.x0 = p.clientX;
         layer.classList.add('edge-dragging');
         s.under.classList.add('under-visible');
+        s.topEl.style.transition = 'none';
+        s.under.style.transition = 'none';
       }
       if (e.cancelable) e.preventDefault();
-      const w = layer.clientWidth;
-      const x = Math.max(0, Math.min(w, dx));
+      const w = Math.max(1, layer.clientWidth);
+      const x = Math.max(0, Math.min(w, s.baseX + (p.clientX - s.x0)));
       s.x = x;
       s.topEl.style.transform = `translateX(${x}px)`;
       s.under.style.transform = `translateX(${-30 + (x / w) * 30}%)`;
-      s.under.style.setProperty('--dim', String(0.12 * (1 - x / w)));
       s.samples.push([p.clientX, e.timeStamp]);
-      if (s.samples.length > 6) s.samples.shift();
+      if (s.samples.length > 8) s.samples.shift();
     };
     const end = (e) => {
       if (!s) return;
       const g = s; s = null;
       if (!g.drag) return;
-      const w = layer.clientWidth;
-      const [xl, tl] = g.samples[g.samples.length - 1];
-      const [x1, t1] = g.samples[0];
-      const v = tl > t1 ? (xl - x1) / (tl - t1) : 0;
-      const go = (g.x || 0) > w * 0.35 || (v > 0.5 && (g.x || 0) > 30);
-      const ms = 260;
-      g.topEl.style.transition = `transform ${ms}ms cubic-bezier(.22, 1, .36, 1)`;
-      g.under.style.transition = `transform ${ms}ms cubic-bezier(.22, 1, .36, 1)`;
+      const w = Math.max(1, layer.clientWidth);
+      const v = computeVelocity(g.samples, e.timeStamp, 100, 150);
+      const go = shouldSnapDismiss({
+        offset: g.x || 0,
+        size: w,
+        velocity: v,
+        distanceRatio: 0.35,
+        velocityThreshold: 0.45,
+        minFlickDistance: 24,
+        reverseCancelVelocity: -0.2,
+      });
+      const isReduced = reduced();
+      const remaining = go ? w - (g.x || 0) : (g.x || 0);
+      const ms = isReduced ? 120 : releaseDurationMs(remaining, v, 160, 300, 250);
+      const curve = isReduced ? 'ease-out' : 'cubic-bezier(.32, .72, 0, 1)';
+      g.topEl.style.transition = `transform ${ms}ms ${curve}`;
+      g.under.style.transition = `transform ${ms}ms ${curve}`;
       g.topEl.style.transform = go ? `translateX(${w}px)` : 'translateX(0)';
       g.under.style.transform = go ? 'translateX(0)' : 'translateX(-30%)';
-      setTimeout(() => {
-        // pop first (React removes the top screen), then clear the inline styles on the next frame,
-        // so the dismissed screen never flashes back into place
+      activeCleanup = () => resetStyles(g.topEl, g.under);
+      settleTimer = setTimeout(() => {
+        settleTimer = 0;
+        activeCleanup = null;
         if (go) { haptic(8); cb.current(); }
-        requestAnimationFrame(() => {
-          layer.classList.remove('edge-dragging');
-          for (const el of [g.topEl, g.under]) { el.style.transition = ''; el.style.transform = ''; el.style.removeProperty('--dim'); }
-          g.under.classList.remove('under-visible');
-        });
+        requestAnimationFrame(() => resetStyles(g.topEl, g.under));
       }, ms);
     };
     layer.addEventListener('touchstart', start, { passive: false });
@@ -236,6 +287,8 @@ export function useEdgeBack(layerRef, { enabled, onPop }) {
     layer.addEventListener('touchend', end);
     layer.addEventListener('touchcancel', end);
     return () => {
+      clearTimeout(settleTimer);
+      activeCleanup?.();
       layer.removeEventListener('touchstart', start); layer.removeEventListener('touchmove', move);
       layer.removeEventListener('touchend', end); layer.removeEventListener('touchcancel', end);
     };
