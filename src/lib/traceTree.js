@@ -357,29 +357,164 @@ const ROOT_GAP_Y = 28;
 const PAD_X = 36;
 const PAD_Y = 32;
 
-export function computeGraphLayout(spans, rawEdges = null) {
+const COMPACT_NODE_BIG = { w: 158, h: 46, rx: 10 };
+const COMPACT_NODE_TOOL = { w: 148, h: 36, rx: 9 };
+const COMPACT_STEP_X = 188;
+const COMPACT_GAP_Y = 8;
+const COMPACT_ROOT_GAP_Y = 14;
+const COMPACT_PAD_X = 20;
+const COMPACT_PAD_Y = 18;
+
+export const TOOL_GROUP_PREFIX = '__tool_group__:';
+
+function summarizeGroupedTools(groupedSpans) {
+  const counts = new Map();
+  for (const sp of groupedSpans) {
+    const name = String(sp.name || sp.label || 'tool').trim() || 'tool';
+    counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  const entries = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (entries.length <= 3) {
+    return entries.map(([name, n]) => `${name} (${n})`).join(', ');
+  }
+  const top = entries.slice(0, 2);
+  const shownCount = top.reduce((acc, [, n]) => acc + n, 0);
+  const rest = groupedSpans.length - shownCount;
+  const parts = top.map(([name, n]) => `${name} (${n})`);
+  if (rest > 0) parts.push(`+${rest}`);
+  return parts.join(', ');
+}
+
+export function compactGraphSpans(spans, rawEdges = null, expandedGroupIds = new Set()) {
+  if (!Array.isArray(spans) || !spans.length) {
+    return { spans: [], edges: [] };
+  }
+  const expanded = expandedGroupIds instanceof Set ? expandedGroupIds : new Set(expandedGroupIds || []);
+  const { byId, childrenOf, temporal } = buildSpanTree(spans);
+
+  // Identify direct leaf 'tool' children per parentSpanId.
+  const leafToolsByParent = new Map();
+  for (const sp of temporal) {
+    if (sp.kind !== 'tool') continue;
+    if (!sp.parentSpanId || !byId.has(sp.parentSpanId)) continue;
+    const ownKids = childrenOf.get(sp.id) || [];
+    if (ownKids.length > 0) continue;
+    if (!leafToolsByParent.has(sp.parentSpanId)) leafToolsByParent.set(sp.parentSpanId, []);
+    leafToolsByParent.get(sp.parentSpanId).push(sp);
+  }
+
+  const replacedByGroup = new Map();
+  const groupNodes = [];
+
+  for (const [parentSpanId, tools] of leafToolsByParent.entries()) {
+    if (tools.length < 2) continue;
+    const groupId = TOOL_GROUP_PREFIX + parentSpanId;
+    if (expanded.has(groupId)) continue;
+
+    const groupedSpans = [...tools].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+    for (const t of groupedSpans) replacedByGroup.set(t.id, groupId);
+
+    const hasRunning = groupedSpans.some((s) => s.status === 'running');
+    const hasError = groupedSpans.some((s) => s.status === 'error');
+    const status = hasRunning ? 'running' : hasError ? 'error' : 'done';
+
+    let minStart = Infinity;
+    let maxEnd = 0;
+    let sumMs = 0;
+    for (const s of groupedSpans) {
+      const st = Number(s.startedAt) || 0;
+      if (st > 0 && st < minStart) minStart = st;
+      const msVal = Number.isFinite(s.ms) && s.ms > 0
+        ? s.ms
+        : (s.startedAt && s.endedAt ? Math.max(0, s.endedAt - s.startedAt) : 0);
+      sumMs += msVal;
+      const end = Number(s.endedAt) || (st && msVal ? st + msVal : 0);
+      if (end > maxEnd) maxEnd = end;
+    }
+    const startedAt = Number.isFinite(minStart) ? minStart : 0;
+    const endedAt = status === 'running' ? null : (maxEnd || (startedAt && sumMs ? startedAt + sumMs : null));
+    const ms = sumMs > 0 ? sumMs : (startedAt && endedAt ? Math.max(0, endedAt - startedAt) : 0);
+
+    groupNodes.push({
+      id: groupId,
+      parentSpanId,
+      kind: 'tool',
+      isToolGroup: true,
+      groupedSpans,
+      toolCount: groupedSpans.length,
+      status,
+      startedAt,
+      endedAt,
+      ms,
+      label: `${groupedSpans.length} tools`,
+      summary: summarizeGroupedTools(groupedSpans),
+    });
+  }
+
+  const nextSpans = [];
+  for (const sp of spans) {
+    if (!replacedByGroup.has(sp.id)) nextSpans.push(sp);
+  }
+  for (const g of groupNodes) nextSpans.push(g);
+
+  let nextEdges;
+  if (Array.isArray(rawEdges) && rawEdges.length) {
+    const validIds = new Set(nextSpans.map((s) => s.id));
+    const seen = new Set();
+    nextEdges = [];
+    for (const e of rawEdges) {
+      const from = replacedByGroup.get(e.from) || e.from;
+      const to = replacedByGroup.get(e.to) || e.to;
+      if (!from || !to || from === to || !validIds.has(from) || !validIds.has(to)) continue;
+      const key = `${from}->${to}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      nextEdges.push({
+        ...e,
+        from,
+        to,
+        kind: to.startsWith(TOOL_GROUP_PREFIX) ? 'tool' : e.kind,
+      });
+    }
+  } else {
+    nextEdges = deriveEdges(nextSpans);
+  }
+
+  return { spans: nextSpans, edges: nextEdges };
+}
+
+export function computeGraphLayout(spans, rawEdges = null, options = {}) {
   if (!Array.isArray(spans) || !spans.length) {
     return { nodes: [], edges: [], width: 640, height: 360, minX: 0, minY: 0, maxX: 640, maxY: 360 };
   }
+  const compact = Boolean(options?.compact);
+  const nodeBig = compact ? COMPACT_NODE_BIG : NODE_BIG;
+  const nodeTool = compact ? COMPACT_NODE_TOOL : NODE_TOOL;
+  const stepX = compact ? COMPACT_STEP_X : STEP_X;
+  const gapY = compact ? COMPACT_GAP_Y : GAP_Y;
+  const rootGapY = compact ? COMPACT_ROOT_GAP_Y : ROOT_GAP_Y;
+  const padX = compact ? COMPACT_PAD_X : PAD_X;
+  const padY = compact ? COMPACT_PAD_Y : PAD_Y;
+
   const { byId, childrenOf, roots, temporal } = buildSpanTree(spans);
 
   const placed = new Map();
-  let nextY = PAD_Y;
+  let nextY = padY;
   const visited = new Set();
 
-  const dimsOf = (sp) => (sp.kind === 'tool' ? NODE_TOOL : NODE_BIG);
+  const dimsOf = (sp) => (sp.kind === 'tool' ? nodeTool : nodeBig);
 
   const place = (sp, depth) => {
     if (visited.has(sp.id)) return placed.get(sp.id);
     visited.add(sp.id);
     const { w, h, rx } = dimsOf(sp);
-    const x = PAD_X + depth * STEP_X;
+    const x = padX + depth * stepX;
     const kids = (childrenOf.get(sp.id) || []).filter((k) => !visited.has(k.id));
 
     let y;
     if (!kids.length) {
       y = nextY;
-      nextY += h + GAP_Y;
+      nextY += h + gapY;
     } else {
       const childNodes = kids.map((k) => place(k, depth + 1)).filter(Boolean);
       if (childNodes.length) {
@@ -388,7 +523,7 @@ export function computeGraphLayout(spans, rawEdges = null) {
         y = Math.round((firstCenter + lastCenter) / 2 - h / 2);
       } else {
         y = nextY;
-        nextY += h + GAP_Y;
+        nextY += h + gapY;
       }
     }
 
@@ -408,12 +543,12 @@ export function computeGraphLayout(spans, rawEdges = null) {
   };
 
   roots.forEach((r, idx) => {
-    if (idx > 0) nextY += ROOT_GAP_Y;
+    if (idx > 0) nextY += rootGapY;
     place(r, 0);
   });
   for (const sp of temporal) {
     if (!visited.has(sp.id)) {
-      nextY += ROOT_GAP_Y;
+      nextY += rootGapY;
       place(sp, 0);
     }
   }
@@ -434,7 +569,7 @@ export function computeGraphLayout(spans, rawEdges = null) {
     const y1 = a.y + a.h / 2;
     const x2 = b.x;
     const y2 = b.y + b.h / 2;
-    const cx = x1 + Math.max(24, (x2 - x1) * 0.5);
+    const cx = x1 + Math.max(compact ? 14 : 24, (x2 - x1) * 0.5);
     const kind = e.kind || b.span.kind || 'run';
     edges.push({
       id: key,
@@ -455,10 +590,10 @@ export function computeGraphLayout(spans, rawEdges = null) {
     if (n.x + n.w > maxX) maxX = n.x + n.w;
     if (n.y + n.h > maxY) maxY = n.y + n.h;
   }
-  minX = Math.max(0, minX - PAD_X);
-  minY = Math.max(0, minY - PAD_Y);
-  maxX += PAD_X;
-  maxY += PAD_Y;
+  minX = Math.max(0, minX - padX);
+  minY = Math.max(0, minY - padY);
+  maxX += padX;
+  maxY += padY;
 
   return {
     nodes,

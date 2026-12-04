@@ -5,6 +5,7 @@ import {
   buildConversationAggregate,
   buildSpanTree,
   buildTraceHash,
+  compactGraphSpans,
   computeFileStats,
   computeGraphLayout,
   formatDur,
@@ -175,4 +176,109 @@ test('buildConversationAggregate stacks active durations and merges spans withou
   assert.equal(agg.graphSpans.length, 5); // 1 root + 4 spans
   assert.equal(agg.graphEdges.length, 4);
   assert.equal(agg.spanOriginMap.get('tr_2::sp_2').trace.id, 'tr_2');
+});
+
+test('compactGraphSpans groups >=2 sibling leaf tools, preserves single tools, structural nodes and non-leaf tools', () => {
+  const spans = [
+    { id: 'r1', parentSpanId: null, kind: 'run', status: 'done', startedAt: 1000, endedAt: 9000, ms: 8000 },
+    // 5 Bash, 4 Read, 2 Edit, 1 Grep under r1 (12 leaf tools)
+    { id: 't1', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'done', startedAt: 1200, endedAt: 1400, ms: 200 },
+    { id: 't2', parentSpanId: 'r1', kind: 'tool', name: 'Read', status: 'done', startedAt: 1100, endedAt: 1200, ms: 100 },
+    { id: 't3', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'done', startedAt: 1500, endedAt: 1700, ms: 200 },
+    { id: 't4', parentSpanId: 'r1', kind: 'tool', name: 'Read', status: 'done', startedAt: 1800, endedAt: 1900, ms: 100 },
+    { id: 't5', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'done', startedAt: 2000, endedAt: 2200, ms: 200 },
+    { id: 't6', parentSpanId: 'r1', kind: 'tool', name: 'Read', status: 'done', startedAt: 2300, endedAt: 2400, ms: 100 },
+    { id: 't7', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'done', startedAt: 2500, endedAt: 2700, ms: 200 },
+    { id: 't8', parentSpanId: 'r1', kind: 'tool', name: 'Read', status: 'done', startedAt: 2800, endedAt: 2900, ms: 100 },
+    { id: 't9', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'done', startedAt: 3000, endedAt: 3200, ms: 200 },
+    { id: 't10', parentSpanId: 'r1', kind: 'tool', name: 'Edit', status: 'done', startedAt: 3300, endedAt: 3400, ms: 100 },
+    { id: 't11', parentSpanId: 'r1', kind: 'tool', name: 'Edit', status: 'done', startedAt: 3500, endedAt: 3600, ms: 100 },
+    { id: 't12', parentSpanId: 'r1', kind: 'tool', name: 'Grep', status: 'done', startedAt: 3700, endedAt: 3800, ms: 100 },
+    // Delegation under r1 with only 1 leaf tool (must stay individual)
+    { id: 'd1', parentSpanId: 'r1', kind: 'delegation', status: 'done', startedAt: 4000, endedAt: 6000, ms: 2000 },
+    { id: 'dt1', parentSpanId: 'd1', kind: 'tool', name: 'Read', status: 'done', startedAt: 4200, endedAt: 4500, ms: 300 },
+    // Tool with a child (not a leaf -> must not be grouped)
+    { id: 'tp', parentSpanId: 'r1', kind: 'tool', name: 'WrapperTool', status: 'done', startedAt: 6500, endedAt: 7500, ms: 1000 },
+    { id: 'tc', parentSpanId: 'tp', kind: 'tool', name: 'InnerTool', status: 'done', startedAt: 6600, endedAt: 6900, ms: 300 },
+  ];
+
+  const res = compactGraphSpans(spans);
+  const group = res.spans.find((s) => s.id === '__tool_group__:r1');
+  assert.ok(group);
+  assert.equal(group.isToolGroup, true);
+  assert.equal(group.parentSpanId, 'r1');
+  assert.equal(group.kind, 'tool');
+  assert.equal(group.toolCount, 12);
+  assert.equal(group.label, '12 tools');
+  assert.equal(group.summary, 'Bash (5), Read (4), +3');
+  assert.equal(group.status, 'done');
+  assert.equal(group.startedAt, 1100);
+  assert.equal(group.endedAt, 3800);
+  assert.equal(group.ms, 1700);
+  assert.equal(group.groupedSpans[0].id, 't2'); // temporal order
+  assert.equal(group.groupedSpans[11].id, 't12');
+
+  // r1 + group + d1 + dt1 + tp + tc = 6 spans
+  assert.equal(res.spans.length, 6);
+  assert.ok(res.spans.some((s) => s.id === 'd1'));
+  assert.ok(res.spans.some((s) => s.id === 'dt1'));
+  assert.ok(res.spans.some((s) => s.id === 'tp'));
+  assert.ok(res.spans.some((s) => s.id === 'tc'));
+  assert.ok(res.edges.some((e) => e.from === 'r1' && e.to === '__tool_group__:r1'));
+
+  // Respects expandedGroupIds
+  const expanded = compactGraphSpans(spans, null, new Set(['__tool_group__:r1']));
+  assert.equal(expanded.spans.some((s) => s.isToolGroup), false);
+  assert.equal(expanded.spans.length, spans.length);
+});
+
+test('compactGraphSpans aggregates status priority running > error > done', () => {
+  const base = [{ id: 'r1', parentSpanId: null, kind: 'run', status: 'running', startedAt: 1000 }];
+
+  const withRunning = compactGraphSpans([
+    ...base,
+    { id: 't1', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'error', startedAt: 1100, endedAt: 1300, ms: 200 },
+    { id: 't2', parentSpanId: 'r1', kind: 'tool', name: 'Read', status: 'running', startedAt: 1400 },
+  ]);
+  const gRun = withRunning.spans.find((s) => s.isToolGroup);
+  assert.equal(gRun.status, 'running');
+  assert.equal(gRun.endedAt, null);
+
+  const withError = compactGraphSpans([
+    ...base,
+    { id: 't1', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'done', startedAt: 1100, endedAt: 1300, ms: 200 },
+    { id: 't2', parentSpanId: 'r1', kind: 'tool', name: 'Read', status: 'error', startedAt: 1400, endedAt: 1600, ms: 200 },
+  ]);
+  const gErr = withError.spans.find((s) => s.isToolGroup);
+  assert.equal(gErr.status, 'error');
+  assert.equal(gErr.endedAt, 1600);
+});
+
+test('computeGraphLayout with compact: true produces smaller nodes and total height', () => {
+  const spans = [
+    { id: 'r1', parentSpanId: null, kind: 'run', status: 'done', startedAt: 1000, endedAt: 5000, ms: 4000 },
+    { id: 't1', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'done', startedAt: 1100, endedAt: 1500, ms: 400 },
+    { id: 't2', parentSpanId: 'r1', kind: 'tool', name: 'Read', status: 'done', startedAt: 1600, endedAt: 2000, ms: 400 },
+    { id: 't3', parentSpanId: 'r1', kind: 'tool', name: 'Edit', status: 'done', startedAt: 2100, endedAt: 2500, ms: 400 },
+    { id: 't4', parentSpanId: 'r1', kind: 'tool', name: 'Grep', status: 'done', startedAt: 2600, endedAt: 3000, ms: 400 },
+    { id: 't5', parentSpanId: 'r1', kind: 'tool', name: 'Bash', status: 'done', startedAt: 3100, endedAt: 3500, ms: 400 },
+  ];
+  const normal = computeGraphLayout(spans);
+  const compact = computeGraphLayout(spans, null, { compact: true });
+  const compacted = compactGraphSpans(spans);
+  const compactGrouped = computeGraphLayout(compacted.spans, compacted.edges, { compact: true });
+
+  const normRun = normal.nodes.find((n) => n.id === 'r1');
+  const compRun = compact.nodes.find((n) => n.id === 'r1');
+  const compTool = compact.nodes.find((n) => n.id === 't1');
+  assert.equal(normRun.w, 192);
+  assert.equal(normRun.h, 58);
+  assert.equal(compRun.w, 158);
+  assert.equal(compRun.h, 46);
+  assert.equal(compTool.w, 148);
+  assert.equal(compTool.h, 36);
+  assert.ok(compact.height < normal.height);
+  assert.ok(compact.width < normal.width);
+  assert.ok(compactGrouped.height <= compact.height);
+  assert.equal(compactGrouped.nodes.length, 2);
 });

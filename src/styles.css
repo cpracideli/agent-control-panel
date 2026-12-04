@@ -3236,8 +3236,13 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
 /* SVG Graph */
 .tr-graph-wrap { flex: 1; min-height: 0; position: relative; overflow: hidden; background: color-mix(in srgb, var(--bg) 55%, var(--card)); }
 .tr-graph-wrap.mobile { height: 56vh; min-height: 300px; flex: none; }
-.tr-graph-controls { position: absolute; top: 10px; right: 10px; z-index: 3; display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: color-mix(in srgb, var(--card) 88%, transparent); border: .5px solid var(--line); box-shadow: var(--shadow); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-.tr-graph-controls button { width: 30px; height: 30px; padding: 0; }
+.tr-graph-controls { position: absolute; top: 10px; right: 10px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: color-mix(in srgb, var(--card) 88%, transparent); border: .5px solid var(--line); box-shadow: var(--shadow); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); max-width: calc(100% - 20px); }
+.tr-graph-controls button:not(.tr-compact-btn) { width: 30px; height: 30px; padding: 0; flex: none; }
+.tr-graph-controls .tr-compact-btn { width: auto; height: 30px; padding: 0 10px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; background: transparent; color: var(--text); flex: none; transition: background-color 140ms, color 140ms; }
+@media (hover: hover) { .tr-graph-controls .tr-compact-btn:hover { background: var(--hover); } }
+.tr-graph-controls .tr-compact-btn.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.tr-graph-controls .tr-compact-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tr-ctrl-sep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; flex: none; }
 .tr-svg { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
 .tr-svg.dragging { cursor: grabbing; }
 .tr-grid-dot { fill: color-mix(in srgb, var(--text) 14%, transparent); }
@@ -3256,6 +3261,13 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
 .tr-node:focus-visible .tr-node-bg { stroke: var(--accent); stroke-width: 3; }
 .tr-node-bar { fill: var(--node-c, var(--accent)); }
 .tr-node.err .tr-node-bar { fill: var(--err); }
+.tr-node-stack { fill: var(--card-2); stroke: color-mix(in srgb, var(--node-c, var(--gray)) 55%, transparent); stroke-width: 1.2; pointer-events: none; }
+.tr-node-stack.s2 { opacity: .52; }
+.tr-node-stack.s1 { opacity: .8; }
+.tr-node.group .tr-node-bg { fill: color-mix(in srgb, var(--card-2) 55%, var(--card)); }
+.tr-node.group.err .tr-node-stack { stroke: color-mix(in srgb, var(--err) 55%, transparent); }
+.tr-node.group.err .tr-node-bg { fill: color-mix(in srgb, var(--err) 10%, var(--card)); stroke: var(--err); }
+.tr-node.group.sel .tr-node-bg { stroke: var(--accent); stroke-width: 2.4; }
 .tr-node-halo { stroke: var(--node-c, var(--accent)); stroke-width: 2.2; opacity: .28; animation: tr-halo 1.8s ease-in-out infinite; pointer-events: none; }
 .tr-svg-kind { font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; fill: var(--node-c, var(--muted)); pointer-events: none; }
 .tr-node.tool .tr-svg-kind { fill: var(--muted); }
@@ -3264,7 +3276,16 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
 .tr-svg-dur.live { fill: var(--accent); font-weight: 600; }
 .tr-svg-title { font-size: 12.5px; font-weight: 600; fill: var(--text); pointer-events: none; }
 .tr-svg-title.mono { font-family: var(--mono); font-size: 11.5px; font-weight: 500; }
+.tr-svg-group-title { font-size: 11.5px; font-weight: 700; fill: var(--text); pointer-events: none; }
+.tr-node.group.err .tr-svg-group-title { fill: var(--err); }
 .tr-svg-sub { font-size: 10.5px; fill: var(--muted); pointer-events: none; }
+.tr-svg-sub.mono { font-family: var(--mono); }
+.tr-node.compact .tr-svg-kind { font-size: 9px; }
+.tr-node.compact .tr-svg-dur { font-size: 9.5px; }
+.tr-node.compact .tr-svg-title { font-size: 11.5px; }
+.tr-node.compact .tr-svg-title.mono { font-size: 10.5px; }
+.tr-node.compact .tr-svg-group-title { font-size: 11px; }
+.tr-node.compact .tr-svg-sub { font-size: 9.5px; }
 
 /* Waterfall Timeline */
 .tr-wf { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
@@ -3350,6 +3371,26 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
 .tr-file-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-fstat { flex: none; font-size: 10.5px; font-weight: 700; color: var(--accent); padding: 0 3px; }
 
+.tr-group-expand-btn { align-self: flex-start; }
+.tr-group-list { display: flex; flex-direction: column; }
+.tr-group-item {
+  width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 11px;
+  border: 0; border-bottom: .5px solid var(--line); border-radius: 0;
+  background: transparent; color: var(--text); text-align: left; font-weight: 400;
+  cursor: pointer; min-width: 0; transition: background-color 120ms;
+}
+.tr-group-item:last-child { border-bottom: 0; }
+@media (hover: hover) { .tr-group-item:hover { background: var(--hover); } }
+.tr-group-item:active { background: var(--active); transform: none; }
+.tr-group-item.err { background: color-mix(in srgb, var(--err) 7%, transparent); }
+.tr-group-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tr-group-ic { display: inline-flex; align-items: center; color: var(--muted); flex: none; }
+.tr-group-item.err .tr-group-ic { color: var(--err); }
+.tr-group-name { flex: 1; min-width: 0; font-size: 12.5px; }
+.tr-group-dur { flex: none; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tr-group-dur.err { color: var(--err); font-weight: 600; }
+.tr-group-chev { flex: none; opacity: .7; }
+
 /* Overlay drawer between 821px and 1239px */
 @media (max-width: 1239px) and (min-width: 821px) {
   .tr-split.has-drawer { grid-template-columns: 290px minmax(0, 1fr); }
@@ -3389,6 +3430,8 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
 :root[data-theme="terminal"] .tr-sec,
 :root[data-theme="terminal"] .tr-graph-controls { border-radius: var(--radius); box-shadow: none; border: 1px solid var(--line); -webkit-backdrop-filter: none; backdrop-filter: none; }
 :root[data-theme="terminal"] .tr-graph-controls { background: var(--card); }
+:root[data-theme="terminal"] .tr-graph-controls .tr-compact-btn { border-radius: 4px; font-family: var(--mono); font-size: 11.5px; }
+:root[data-theme="terminal"] .tr-graph-controls .tr-compact-btn.on { background: color-mix(in srgb, var(--accent) 22%, var(--card)); color: var(--accent); }
 :root[data-theme="terminal"] .tr-meta-cell,
 :root[data-theme="terminal"] .tr-err-box { border-radius: 6px; }
 :root[data-theme="terminal"] .tr-file-chip,

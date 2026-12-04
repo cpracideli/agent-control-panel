@@ -18,7 +18,9 @@ import {
   GitFork,
   Layers,
   Maximize,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Minus,
   Plus,
   RefreshCw,
@@ -39,9 +41,11 @@ import { BotAvatar } from './Bots.jsx';
 import {
   SOURCE_LABEL,
   STATUS_LABEL,
+  TOOL_GROUP_PREFIX,
   applySpanEventToDetail,
   buildConversationAggregate,
   buildSpanTree,
+  compactGraphSpans,
   computeGraphLayout,
   formatClockTime,
   formatCost,
@@ -179,7 +183,19 @@ function KindIcon({ kind, status, size = 14 }) {
 }
 
 // ---------- Interactive SVG Flow Graph ----------
-function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan, now, mobile }) {
+function TraceGraph({
+  detail,
+  spans,
+  edges,
+  botMap,
+  selectedSpanId,
+  onSelectSpan,
+  now,
+  mobile,
+  compact = false,
+  onToggleCompact,
+  expandedKey = '',
+}) {
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
   const [off, setOff] = useState({ x: 0, y: 0, k: 1 });
@@ -189,7 +205,7 @@ function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan
 
   // Topology key prevents recalculating coordinates during 1s live duration ticks.
   const topoKey = useMemo(
-    () => (spans || []).map((s) => `${s.id}:${s.parentSpanId || ''}:${s.kind || ''}`).join('|'),
+    () => (spans || []).map((s) => `${s.id}:${s.parentSpanId || ''}:${s.kind || ''}:${s.isToolGroup ? s.toolCount : ''}`).join('|'),
     [spans],
   );
   const spansRef = useRef(spans);
@@ -198,9 +214,9 @@ function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan
   edgesRef.current = edges;
 
   const layout = useMemo(
-    () => computeGraphLayout(spansRef.current, edgesRef.current),
+    () => computeGraphLayout(spansRef.current, edgesRef.current, { compact }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [topoKey],
+    [topoKey, compact],
   );
 
   // Live span lookup by id so status/duration/model update without re-running layout.
@@ -217,7 +233,7 @@ function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan
     const pad = 28;
     const scaleX = (cw - pad * 2) / Math.max(1, layout.width);
     const scaleY = (ch - pad * 2) / Math.max(1, layout.height);
-    const k = Math.max(0.35, Math.min(1.15, Math.min(scaleX, scaleY)));
+    const k = Math.max(0.15, Math.min(1.15, Math.min(scaleX, scaleY)));
     const x = (cw - layout.width * k) / 2 - layout.minX * k;
     const y = (ch - layout.height * k) / 2 - layout.minY * k;
     setOff({ x, y, k });
@@ -238,21 +254,22 @@ function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan
 
   const hasRunning = useMemo(() => (spans || []).some((s) => s.status === 'running'), [spans]);
 
-  const lastFitTraceRef = useRef('');
+  const lastFitKeyRef = useRef('');
+  const fitKey = `${detail?.id || ''}|${compact ? 1 : 0}|${expandedKey}`;
   useEffect(() => {
     if (!detail?.id) return;
-    if (lastFitTraceRef.current !== detail.id || layout.nodes.length <= 2) {
-      lastFitTraceRef.current = detail.id;
+    if (lastFitKeyRef.current !== fitKey || layout.nodes.length <= 2) {
+      lastFitKeyRef.current = fitKey;
       requestAnimationFrame(fitToView);
     }
-  }, [detail?.id, layout.nodes.length, fitToView]);
+  }, [detail?.id, fitKey, layout.nodes.length, fitToView]);
 
   const zoom = useCallback((factor) => {
     const el = wrapRef.current;
     const cw = el?.clientWidth || 640;
     const ch = el?.clientHeight || 400;
     setOff((o) => {
-      const nextK = Math.max(0.35, Math.min(2.2, o.k * factor));
+      const nextK = Math.max(0.15, Math.min(2.2, o.k * factor));
       const ratio = nextK / o.k;
       return {
         k: nextK,
@@ -308,6 +325,21 @@ function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan
   return (
     <div className={'tr-graph-wrap' + (mobile ? ' mobile' : '')} ref={wrapRef}>
       <div className="tr-graph-controls" role="toolbar" aria-label="Controles do grafo">
+        {onToggleCompact && (
+          <>
+            <button
+              type="button"
+              className={'tr-compact-btn' + (compact ? ' on' : '')}
+              aria-pressed={compact}
+              title={compact ? 'Desativar visão compacta' : 'Compactar grafo (agrupar tools e reduzir espaçamento)'}
+              onClick={onToggleCompact}
+            >
+              {compact ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
+              <span>{compact ? 'Compacto' : 'Compactar'}</span>
+            </button>
+            <span className="tr-ctrl-sep" aria-hidden="true" />
+          </>
+        )}
         <IconButton icon={Minus} size={15} label="Reduzir zoom" onClick={() => zoom(0.8)} />
         <IconButton icon={Plus} size={15} label="Ampliar zoom" onClick={() => zoom(1.25)} />
         <IconButton icon={Maximize} size={15} label="Ajustar à tela" onClick={fitToView} />
@@ -366,13 +398,25 @@ function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan
             } else if (sp.kind !== 'tool') {
               subtitle = sp.model || sp.name || (sp.bot && sp.bot !== title ? sp.bot : '');
             }
-            const aria = `${kindTag} ${title}, ${STATUS_LABEL[sp.status] || sp.status} em ${dur}`;
+            const isGroup = Boolean(sp.isToolGroup);
+            const aria = isGroup
+              ? `Grupo de ${sp.toolCount} tools, ${STATUS_LABEL[sp.status] || sp.status} em ${dur}`
+              : `${kindTag} ${title}, ${STATUS_LABEL[sp.status] || sp.status} em ${dur}`;
             const clipId = `tr-clip-${n.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
             return (
               <g
                 key={n.id}
-                className={'tr-node' + (isSel ? ' sel' : '') + (isRun ? ' live' : '') + (isErr ? ' err' : '') + (sp.kind === 'tool' ? ' tool' : '') + (n.isRoot ? ' root' : '')}
+                className={
+                  'tr-node'
+                  + (isSel ? ' sel' : '')
+                  + (isRun ? ' live' : '')
+                  + (isErr ? ' err' : '')
+                  + (sp.kind === 'tool' ? ' tool' : '')
+                  + (isGroup ? ' group' : '')
+                  + (compact ? ' compact' : '')
+                  + (n.isRoot ? ' root' : '')
+                }
                 style={{ '--node-c': nodeColor }}
                 transform={`translate(${n.x} ${n.y})`}
                 role="button"
@@ -408,34 +452,71 @@ function TraceGraph({ detail, spans, edges, botMap, selectedSpanId, onSelectSpan
                     fill="none"
                   />
                 )}
+                {isGroup && (
+                  <>
+                    <rect className="tr-node-stack s2" x={4} y={4} width={n.w} height={n.h} rx={n.rx} ry={n.rx} />
+                    <rect className="tr-node-stack s1" x={2} y={2} width={n.w} height={n.h} rx={n.rx} ry={n.rx} />
+                  </>
+                )}
                 <rect className="tr-node-bg" width={n.w} height={n.h} rx={n.rx} ry={n.rx} />
                 <rect className="tr-node-bar" x={0} y={0} width={4} height={n.h} clipPath={`url(#${clipId})`} />
 
-                {sp.kind === 'tool' ? (
+                {isGroup ? (
                   <>
-                    <text x={12} y={17} className="tr-svg-kind">{isErr ? '⚠ Tool' : 'Tool'}</text>
-                    <text x={n.w - 10} y={17} textAnchor="end" className={'tr-svg-dur' + (isRun ? ' live' : '')}>{dur}</text>
-                    <text x={12} y={34} className="tr-svg-title mono">{trunc(title, 20)}</text>
+                    {isErr && <circle cx={12} cy={compact ? 10.5 : 13.5} r={2.5} fill="var(--err)" />}
+                    <text x={isErr ? 18 : (compact ? 10 : 12)} y={compact ? 14 : 17} className="tr-svg-group-title">
+                      {sp.label}
+                    </text>
+                    <text x={n.w - (compact ? 8 : 10)} y={compact ? 14 : 17} textAnchor="end" className={'tr-svg-dur' + (isRun ? ' live' : '')}>
+                      {dur}
+                    </text>
+                    <text x={compact ? 10 : 12} y={compact ? 28 : 34} className="tr-svg-sub mono">
+                      {trunc(sp.summary || '', compact ? 22 : 25)}
+                    </text>
+                  </>
+                ) : sp.kind === 'tool' ? (
+                  <>
+                    <text x={compact ? 10 : 12} y={compact ? 13 : 17} className="tr-svg-kind">{isErr ? 'Erro · Tool' : 'Tool'}</text>
+                    <text x={n.w - (compact ? 8 : 10)} y={compact ? 13 : 17} textAnchor="end" className={'tr-svg-dur' + (isRun ? ' live' : '')}>{dur}</text>
+                    <text x={compact ? 10 : 12} y={compact ? 28 : 34} className="tr-svg-title mono">{trunc(title, compact ? 18 : 20)}</text>
                   </>
                 ) : (
                   <>
-                    <text x={13} y={17} className="tr-svg-kind">{isErr ? `⚠ ${kindTag}` : kindTag}</text>
-                    <text x={n.w - 10} y={17} textAnchor="end" className={'tr-svg-dur' + (isRun ? ' live' : '')}>{dur}</text>
+                    <text x={compact ? 11 : 13} y={compact ? 13 : 17} className="tr-svg-kind">{isErr ? `Erro · ${kindTag}` : kindTag}</text>
+                    <text x={n.w - (compact ? 8 : 10)} y={compact ? 13 : 17} textAnchor="end" className={'tr-svg-dur' + (isRun ? ' live' : '')}>{dur}</text>
                     {(() => {
                       const avBot = sp.bot ? botMap.get(sp.bot) : null;
                       const g = graphNodeTitle(sp, title);
-                      const tx = avBot ? 33 : 13;
-                      const shown = trunc(g.text, avBot ? (g.prov ? 17 : 19) : 22);
-                      const provX = tx + textWidth(shown, '600 12.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif') + 5;
+                      const avSize = compact ? 14 : 16;
+                      const tx = avBot ? (compact ? 28 : 33) : (compact ? 11 : 13);
+                      const maxChars = compact
+                        ? (avBot ? (g.prov ? 13 : 15) : 18)
+                        : (avBot ? (g.prov ? 17 : 19) : 22);
+                      const shown = trunc(g.text, maxChars);
+                      const fontSpec = compact
+                        ? '600 11.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif'
+                        : '600 12.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif';
+                      const provX = tx + textWidth(shown, fontSpec) + 4;
+                      const provSize = compact ? 11.5 : 13;
                       return (
                         <>
-                          {avBot && <SvgBotAvatar bot={avBot} x={12} y={22} size={16} clipId={clipId + '-av'} />}
-                          <text x={tx} y={35} className="tr-svg-title">{shown}</text>
-                          {g.prov && <g transform={`translate(${Math.min(provX, n.w - 22)} 24)`}>{g.prov === 'antigravity' ? <image href="/prov-icons/antigravity.svg" width={13} height={13} /> : <ProvIcon id={g.prov} size={13} />}</g>}
+                          {avBot && <SvgBotAvatar bot={avBot} x={compact ? 10 : 12} y={compact ? 17 : 22} size={avSize} clipId={clipId + '-av'} />}
+                          <text x={tx} y={compact ? 28 : 35} className="tr-svg-title">{shown}</text>
+                          {g.prov && (
+                            <g transform={`translate(${Math.min(provX, n.w - (compact ? 18 : 22))} ${compact ? 18.5 : 24})`}>
+                              {g.prov === 'antigravity'
+                                ? <image href="/prov-icons/antigravity.svg" width={provSize} height={provSize} />
+                                : <ProvIcon id={g.prov} size={provSize} />}
+                            </g>
+                          )}
                         </>
                       );
                     })()}
-                    {subtitle && <text x={13} y={49} className="tr-svg-sub">{trunc(stripEmoji(subtitle), 27)}</text>}
+                    {subtitle && (
+                      <text x={compact ? 11 : 13} y={compact ? 41 : 49} className="tr-svg-sub">
+                        {trunc(stripEmoji(subtitle), compact ? 22 : 27)}
+                      </text>
+                    )}
                   </>
                 )}
               </g>
@@ -1161,6 +1242,85 @@ function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelectSpan, 
   );
 }
 
+// ---------- Tool Group Detail Content (Desktop Drawer & Mobile Sheet) ----------
+function ToolGroupDetailContent({ group, onExpandGroup, onSelectSpan, onClose, now, inSheet }) {
+  const durMs = spanDuration(group, now);
+  const tools = Array.isArray(group?.groupedSpans) ? group.groupedSpans : [];
+
+  return (
+    <div className={'tr-detail-inner' + (inSheet ? ' in-sheet' : '')}>
+      <header className="tr-drawer-h">
+        <div className="tr-drawer-title">
+          <div className="row wrap" style={{ gap: 6 }}>
+            <Badge kind="muted">Grupo de tools</Badge>
+            <Badge kind={statusBadgeKind(group.status)}>{STATUS_LABEL[group.status] || group.status}</Badge>
+          </div>
+          <h4>{group.toolCount} tools agrupadas</h4>
+        </div>
+        {!inSheet && (
+          <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+            <IconButton icon={X} size={15} className="ghost small" label="Fechar detalhes" onClick={onClose} />
+          </div>
+        )}
+      </header>
+
+      <div className="tr-drawer-body">
+        <div className="tr-meta-grid">
+          <div className="tr-meta-cell">
+            <small className="muted">Duração total</small>
+            <div className="tr-num">
+              <b>{formatDur(durMs)}</b>
+              <div className="muted small mono">
+                {formatClockTime(group.startedAt)} → {group.endedAt ? formatClockTime(group.endedAt) : 'agora'}
+              </div>
+            </div>
+          </div>
+
+          <div className="tr-meta-cell">
+            <small className="muted">Resumo</small>
+            <div className="mono small" style={{ overflowWrap: 'anywhere' }}>
+              {group.summary || `${group.toolCount} tools`}
+            </div>
+          </div>
+        </div>
+
+        <Btn icon={Maximize2} className="ghost small tr-group-expand-btn" onClick={() => onExpandGroup(group.id)}>
+          Expandir no grafo
+        </Btn>
+
+        <div className="tr-sec">
+          <div className="tr-sec-h static">
+            <span className="with-ic"><Wrench size={13} /> Tools neste grupo ({tools.length})</span>
+          </div>
+          <div className="tr-group-list" role="list" aria-label="Lista de tools agrupadas">
+            {tools.map((sp) => {
+              const isErr = sp.status === 'error';
+              const name = sp.name || sp.label || 'tool';
+              const dur = formatDur(spanDuration(sp, now));
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  className={'tr-group-item' + (isErr ? ' err' : '')}
+                  onClick={() => onSelectSpan(sp.id)}
+                >
+                  <span className={'tr-dot ' + (sp.status || 'done')} aria-label={STATUS_LABEL[sp.status] || sp.status} />
+                  <span className="tr-group-ic" aria-hidden="true">
+                    {isErr ? <AlertTriangle size={13} /> : <Wrench size={13} />}
+                  </span>
+                  <span className="tr-group-name mono ellipsis" title={name}>{name}</span>
+                  <span className={'tr-group-dur mono' + (isErr ? ' err' : ' muted')}>{dur}</span>
+                  <ChevronRight size={14} className="muted tr-group-chev" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ---------- Main TraceFlow Workspace ----------
 export default function TraceFlow({
   bots = [],
@@ -1197,6 +1357,10 @@ export default function TraceFlow({
   const [detailsById, setDetailsById] = useState({});
   const [convDetailsLoading, setConvDetailsLoading] = useState(false);
   const [selectedSpanId, setSelectedSpanId] = useState(null);
+  const [compact, setCompact] = useState(() => {
+    try { return localStorage.getItem('acp_trace_graph_compact') === '1'; } catch { return false; }
+  });
+  const [expandedGroups, setExpandedGroups] = useState(() => new Set());
   const [clearing, setClearing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [chatTitleHint, setChatTitleHint] = useState('');
@@ -1235,6 +1399,39 @@ export default function TraceFlow({
   useEffect(() => {
     setSelectedSpanId(null);
   }, [effectiveScope, chatId]);
+
+  // Clear manually expanded tool groups when switching trace or scope
+  useEffect(() => {
+    setExpandedGroups(new Set());
+  }, [selectedId, effectiveScope, chatId]);
+
+  // Clear group selection when switching away from graph view
+  useEffect(() => {
+    if (viewMode !== 'graph') {
+      setSelectedSpanId((cur) => (cur && String(cur).startsWith(TOOL_GROUP_PREFIX) ? null : cur));
+    }
+  }, [viewMode]);
+
+  const toggleCompact = useCallback(() => {
+    setCompact((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('acp_trace_graph_compact', next ? '1' : '0'); } catch {}
+      return next;
+    });
+    setExpandedGroups(new Set());
+    setSelectedSpanId((cur) => (cur && String(cur).startsWith(TOOL_GROUP_PREFIX) ? null : cur));
+  }, []);
+
+  const expandGroup = useCallback((groupId) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      next.add(groupId);
+      return next;
+    });
+    setSelectedSpanId(null);
+  }, []);
+
+  const expandedKey = useMemo(() => [...expandedGroups].sort().join(','), [expandedGroups]);
 
   // Resolve chat title fallback when viewing a conversation with 0 traces or missing chatTitle
   useEffect(() => {
@@ -1628,6 +1825,23 @@ export default function TraceFlow({
     [activeSpans],
   );
 
+  const convGraph = useMemo(() => {
+    if (!aggregate) return { spans: [], edges: [] };
+    if (!compact) return { spans: aggregate.graphSpans, edges: aggregate.graphEdges };
+    return compactGraphSpans(aggregate.graphSpans, aggregate.graphEdges, expandedGroups);
+  }, [aggregate, compact, expandedGroups]);
+
+  const runGraph = useMemo(() => {
+    if (!compact) return { spans: activeSpans, edges: activeEdges };
+    return compactGraphSpans(activeSpans, activeEdges, expandedGroups);
+  }, [activeSpans, activeEdges, compact, expandedGroups]);
+
+  const selectedGroup = useMemo(() => {
+    if (!selectedSpanId || !String(selectedSpanId).startsWith(TOOL_GROUP_PREFIX)) return null;
+    const pool = effectiveScope === 'chat' ? convGraph.spans : runGraph.spans;
+    return pool.find((s) => s.id === selectedSpanId && s.isToolGroup) || null;
+  }, [selectedSpanId, effectiveScope, convGraph.spans, runGraph.spans]);
+
   // Selected span works both in Run scope (span.id) and Conversation scope (traceId::span.id)
   const selectedOrigin = useMemo(() => {
     if (!selectedSpanId) return null;
@@ -1678,7 +1892,7 @@ export default function TraceFlow({
   const showCanvas = effectiveScope === 'chat' || !mobile || Boolean(selectedId) || isChatMode;
   const splitClass = 'tr-split'
     + (effectiveScope === 'chat' ? ' full-canvas' : '')
-    + (selectedOrigin && !mobile ? ' has-drawer' : '');
+    + ((selectedOrigin || selectedGroup) && !mobile ? ' has-drawer' : '');
 
   // Chronological list for mobile run selector in conversation mode
   const orderedRunsForPicker = useMemo(
@@ -1940,13 +2154,16 @@ export default function TraceFlow({
                     {viewMode === 'graph' ? (
                       <TraceGraph
                         detail={{ id: 'conv:' + chatId }}
-                        spans={aggregate.graphSpans}
-                        edges={aggregate.graphEdges}
+                        spans={convGraph.spans}
+                        edges={convGraph.edges}
                         botMap={botMap}
                         selectedSpanId={selectedSpanId}
                         onSelectSpan={(id) => setSelectedSpanId(id === '__conv_root__' ? null : id)}
                         now={now}
                         mobile={mobile}
+                        compact={compact}
+                        onToggleCompact={toggleCompact}
+                        expandedKey={expandedKey}
                       />
                     ) : (
                       <ConversationWaterfall
@@ -2070,13 +2287,16 @@ export default function TraceFlow({
                   ) : viewMode === 'graph' ? (
                     <TraceGraph
                       detail={activeTrace}
-                      spans={activeSpans}
-                      edges={activeEdges}
+                      spans={runGraph.spans}
+                      edges={runGraph.edges}
                       botMap={botMap}
                       selectedSpanId={selectedSpanId}
                       onSelectSpan={setSelectedSpanId}
                       now={now}
                       mobile={mobile}
+                      compact={compact}
+                      onToggleCompact={toggleCompact}
+                      expandedKey={expandedKey}
                     />
                   ) : (
                     <TraceWaterfall
@@ -2096,40 +2316,71 @@ export default function TraceFlow({
         )}
 
         {/* Column 3: Desktop Inline / Overlay Drawer */}
-        {!mobile && selectedOrigin && (
+        {!mobile && (selectedGroup || selectedOrigin) && (
           <>
             <div className="tr-drawer-backdrop" onClick={() => setSelectedSpanId(null)} aria-hidden="true" />
-            <aside className="card tr-drawer" role="region" aria-label={`Detalhes do span ${spanDisplayName(selectedOrigin.span, botMap)}`}>
-              <SpanDetailContent
-                span={selectedOrigin.span}
-                detail={selectedOrigin.detail}
-                temporalSpans={selectedOrigin.temporalSpans}
-                botMap={botMap}
-                onSelectSpan={setSelectedSpanId}
-                onClose={() => setSelectedSpanId(null)}
-                onFocusRun={effectiveScope === 'chat' && selectedOrigin.traceId ? () => focusRunFromAggregate(selectedOrigin.traceId) : undefined}
-                now={now}
-                inSheet={false}
-              />
+            <aside
+              className="card tr-drawer"
+              role="region"
+              aria-label={selectedGroup
+                ? `Detalhes do grupo de ${selectedGroup.toolCount} tools`
+                : `Detalhes do span ${spanDisplayName(selectedOrigin.span, botMap)}`}
+            >
+              {selectedGroup ? (
+                <ToolGroupDetailContent
+                  group={selectedGroup}
+                  onExpandGroup={expandGroup}
+                  onSelectSpan={setSelectedSpanId}
+                  onClose={() => setSelectedSpanId(null)}
+                  now={now}
+                  inSheet={false}
+                />
+              ) : (
+                <SpanDetailContent
+                  span={selectedOrigin.span}
+                  detail={selectedOrigin.detail}
+                  temporalSpans={selectedOrigin.temporalSpans}
+                  botMap={botMap}
+                  onSelectSpan={setSelectedSpanId}
+                  onClose={() => setSelectedSpanId(null)}
+                  onFocusRun={effectiveScope === 'chat' && selectedOrigin.traceId ? () => focusRunFromAggregate(selectedOrigin.traceId) : undefined}
+                  now={now}
+                  inSheet={false}
+                />
+              )}
             </aside>
           </>
         )}
       </div>
 
-      {/* Mobile Bottom Sheet for Span Details */}
-      {mobile && selectedOrigin && (
-        <Sheet title={spanDisplayName(selectedOrigin.span, botMap)} onClose={() => setSelectedSpanId(null)}>
-          <SpanDetailContent
-            span={selectedOrigin.span}
-            detail={selectedOrigin.detail}
-            temporalSpans={selectedOrigin.temporalSpans}
-            botMap={botMap}
-            onSelectSpan={setSelectedSpanId}
-            onClose={() => setSelectedSpanId(null)}
-            onFocusRun={effectiveScope === 'chat' && selectedOrigin.traceId ? () => focusRunFromAggregate(selectedOrigin.traceId) : undefined}
-            now={now}
-            inSheet
-          />
+      {/* Mobile Bottom Sheet for Span / Tool Group Details */}
+      {mobile && (selectedGroup || selectedOrigin) && (
+        <Sheet
+          title={selectedGroup ? `${selectedGroup.toolCount} tools agrupadas` : spanDisplayName(selectedOrigin.span, botMap)}
+          onClose={() => setSelectedSpanId(null)}
+        >
+          {selectedGroup ? (
+            <ToolGroupDetailContent
+              group={selectedGroup}
+              onExpandGroup={expandGroup}
+              onSelectSpan={setSelectedSpanId}
+              onClose={() => setSelectedSpanId(null)}
+              now={now}
+              inSheet
+            />
+          ) : (
+            <SpanDetailContent
+              span={selectedOrigin.span}
+              detail={selectedOrigin.detail}
+              temporalSpans={selectedOrigin.temporalSpans}
+              botMap={botMap}
+              onSelectSpan={setSelectedSpanId}
+              onClose={() => setSelectedSpanId(null)}
+              onFocusRun={effectiveScope === 'chat' && selectedOrigin.traceId ? () => focusRunFromAggregate(selectedOrigin.traceId) : undefined}
+              now={now}
+              inSheet
+            />
+          )}
         </Sheet>
       )}
     </div>
