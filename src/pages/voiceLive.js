@@ -19,6 +19,9 @@ let prewarmedCtx = null;
 // 40 ms of 16 kHz mic audio per packet (was 60 ms): the server sees the end of the user's speech sooner
 // while still keeping the packet rate (25/s) friendly to the WebSocket and the Gemini Live bridge.
 const CAPTURE_CHUNK_SAMPLES = 640;
+// High-pass filter (Butterworth 2nd-order) cuts low-frequency rumble/AC/handling noise below voice fundamental.
+const HIGHPASS_FREQ_HZ = 95;
+const HIGHPASS_Q = 0.707;
 // 'interactive' asks the browser for the smallest output buffer it supports (lower playback latency).
 const AUDIO_CTX_OPTS = { latencyHint: 'interactive' };
 
@@ -118,7 +121,7 @@ async function openMicStream() {
     audio: {
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true,
+      autoGainControl: false,
       channelCount: 1,
     },
   };
@@ -166,6 +169,7 @@ export class VoiceLiveSession {
     this._audioCtx = null;
     this._stream = null;
     this._micSource = null;
+    this._highpassFilter = null;
     this._captureNode = null;
     this._captureSilentGain = null;
     this._playbackNode = null;
@@ -277,6 +281,17 @@ export class VoiceLiveSession {
     this._detachMicFromGraph();
 
     this._micSource = ctx.createMediaStreamSource(this._stream);
+    let captureInput = this._micSource;
+    if (typeof ctx.createBiquadFilter === 'function') {
+      const hpf = ctx.createBiquadFilter();
+      hpf.type = 'highpass';
+      hpf.frequency.value = HIGHPASS_FREQ_HZ;
+      hpf.Q.value = HIGHPASS_Q;
+      this._micSource.connect(hpf);
+      this._highpassFilter = hpf;
+      captureInput = hpf;
+    }
+
     this._captureSilentGain = ctx.createGain();
     this._captureSilentGain.gain.value = 0;
     this._captureSilentGain.connect(ctx.destination);
@@ -290,6 +305,7 @@ export class VoiceLiveSession {
           targetSampleRate: this._sampleRateIn,
           chunkSamples: CAPTURE_CHUNK_SAMPLES,
           muted: this._muted,
+          botSpeaking: this._speaking,
         },
       });
       cap.port.onmessage = (ev) => {
@@ -297,7 +313,7 @@ export class VoiceLiveSession {
         if (!msg || msg.type !== 'audio') return;
         this._handleCapturedAudio(msg.pcm, msg.rms);
       };
-      this._micSource.connect(cap);
+      captureInput.connect(cap);
       // Connecting to a zero-gain node keeps WebKit/Safari ticking process() without any echo.
       cap.connect(this._captureSilentGain);
       this._captureNode = cap;
@@ -309,7 +325,7 @@ export class VoiceLiveSession {
         const { pcm, rms } = downsampleToInt16LE(input, ctx.sampleRate, this._sampleRateIn);
         this._handleCapturedAudio(pcm, rms);
       };
-      this._micSource.connect(proc);
+      captureInput.connect(proc);
       proc.connect(this._captureSilentGain);
       this._captureNode = proc;
     }
@@ -324,6 +340,10 @@ export class VoiceLiveSession {
       } catch {}
       this._captureNode = null;
     }
+    if (this._highpassFilter) {
+      try { this._highpassFilter.disconnect(); } catch {}
+      this._highpassFilter = null;
+    }
     if (this._micSource) {
       try { this._micSource.disconnect(); } catch {}
       this._micSource = null;
@@ -331,6 +351,15 @@ export class VoiceLiveSession {
     if (this._captureSilentGain) {
       try { this._captureSilentGain.disconnect(); } catch {}
       this._captureSilentGain = null;
+    }
+  }
+
+  _setBotSpeaking(speaking) {
+    const next = Boolean(speaking);
+    if (this._speaking === next) return;
+    this._speaking = next;
+    if (this._useWorklet && this._captureNode?.port) {
+      try { this._captureNode.port.postMessage({ type: 'bot_speaking', speaking: next }); } catch {}
     }
   }
 
@@ -351,7 +380,7 @@ export class VoiceLiveSession {
       const norm = Math.min(1, (msg.rms || 0) * 4.5);
       this.onLevel({ output: norm });
     } else if (msg.type === 'drained') {
-      this._speaking = false;
+      this._setBotSpeaking(false);
       this.onLevel({ output: 0 });
       if (this._turnComplete && this._ready) {
         this._setState(this._muted ? 'muted' : 'listening');
@@ -516,7 +545,7 @@ export class VoiceLiveSession {
         if (this._useWorklet && this._playbackNode?.port) {
           this._playbackNode.port.postMessage({ type: 'turn_complete' });
         } else if (this._fbSources.size === 0) {
-          this._speaking = false;
+          this._setBotSpeaking(false);
           this.onLevel({ output: 0 });
           this._setState(this._muted ? 'muted' : 'listening');
         }
@@ -572,7 +601,7 @@ export class VoiceLiveSession {
 
     this._turnComplete = false;
     if (!this._speaking) {
-      this._speaking = true;
+      this._setBotSpeaking(true);
       this._setState('speaking');
     }
 
@@ -603,7 +632,7 @@ export class VoiceLiveSession {
     src.onended = () => {
       this._fbSources.delete(src);
       if (this._fbSources.size === 0 && !this._stopped) {
-        this._speaking = false;
+        this._setBotSpeaking(false);
         this.onLevel({ output: 0 });
         if (this._turnComplete && this._ready) {
           this._setState(this._muted ? 'muted' : 'listening');
@@ -614,7 +643,7 @@ export class VoiceLiveSession {
   }
 
   _clearPlayback() {
-    this._speaking = false;
+    this._setBotSpeaking(false);
     this.onLevel({ output: 0 });
     if (this._useWorklet && this._playbackNode?.port) {
       try { this._playbackNode.port.postMessage({ type: 'clear' }); } catch {}
