@@ -1625,29 +1625,20 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose, autoMode,
       : t('chat.accountDefault', { m: defModelObj ? defModelObj.label : (rawDef || '—') })
   );
   const provPickerLimit = getProviderPickerLimit(usage, prov.id, providers, now);
+  const auto = !autoMode?.locked;
 
   return (
     <Sheet title={t('chat.model')} onClose={onClose}>
-      <div className="group-label">Modo</div>
-      <div className="group">
-        <button type="button" disabled={autoBusy} className={'group-row press' + (!autoMode?.locked ? ' on' : '')}
-          onClick={() => { if (autoMode?.locked) { haptic('light'); onAutoMode(false); } }}>
-          <span className="row-ic ic-prov"><Wand2 size={17} /></span>
-          <span className="grow"><b>Automático</b><small className="muted">{autoMode?.hint}</small></span>
-          {!autoMode?.locked && <Check size={17} />}
-        </button>
-        <button type="button" disabled={autoBusy} className={'group-row press' + (autoMode?.locked ? ' on' : '')}
-          onClick={() => { if (!autoMode?.locked) { haptic('light'); onAutoMode(true); } }}>
-          <span className="row-ic ic-prov"><Lock size={17} /></span>
-          <span className="grow"><b>Fixo</b><small className="muted">Usa o provedor e o modelo escolhidos abaixo</small></span>
-          {autoMode?.locked && <Check size={17} />}
-        </button>
-      </div>
-
       <div className="group-label">{t('chat.provider')}</div>
       <div className="group">
+        <button type="button" disabled={autoBusy} className={'group-row press' + (auto ? ' on' : '')}
+          onClick={() => { if (!auto) { haptic('light'); onAutoMode(false); } }}>
+          <span className="row-ic ic-prov"><Wand2 size={17} /></span>
+          <span className="grow"><b>Automático</b><small className="muted">{autoMode?.hint}</small></span>
+          {auto && <Check size={17} />}
+        </button>
         {providers.providers.map((p) => {
-          const active = p.id === prov.id;
+          const active = !auto && p.id === prov.id;
           const pLimit = p.installed ? getProviderPickerLimit(usage, p.id, providers, now) : null;
           const pReset = pLimit?.resetsAt ? formatResetInfo(pLimit.resetsAt, now, lang) : null;
           return (
@@ -1656,7 +1647,7 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose, autoMode,
               type="button"
               disabled={!p.installed}
               className={'group-row press' + (active ? ' on' : '') + (pLimit ? ' limited' : '')}
-              onClick={() => { if (!active) { haptic('light'); onChange({ provider: p.id }); } }}
+              onClick={() => { if (!active) { haptic('light'); if (p.id === chat.provider) onAutoMode(true); else onChange({ provider: p.id }); } }}
             >
               <span className="row-ic ic-prov">
                 <ProvIcon id={p.id} size={17} title={false} />
@@ -1678,6 +1669,7 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose, autoMode,
         })}
       </div>
 
+      {!auto && (<>
       <div className="group-label">{t('chat.model')}</div>
       <div className="group no-ic">
         <button
@@ -1750,6 +1742,7 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose, autoMode,
           </div>
         </>
       )}
+      </>)}
     </Sheet>
   );
 }
@@ -3183,10 +3176,13 @@ export default function Chat({ openMore, me }) {
                     aria-label={t('chat.model')}
                     title={activeLimit ? (activeLimitReset?.compactCountdown ? t('limit.pillHint', { t: activeLimitReset.compactCountdown }) : t('limit.pillHintNoTime')) : undefined}
                   >
-                    <ProvIcon id={info?.provider} size={14} />
-                    <span className="ellipsis">{ml.name}</span>
-                    {ml.effort && <span className="model-effort">{ml.effort}</span>}
-                    {info && <span className="model-effort">{info.autoLock || info.tierLock || info.providerLock ? 'fixo' : 'auto'}</span>}
+                    {info && !(info.autoLock || info.tierLock || info.providerLock) ? (
+                      <><Wand2 size={14} /><span className="ellipsis">Auto</span></>
+                    ) : (
+                      <><ProvIcon id={info?.provider} size={14} />
+                      <span className="ellipsis">{ml.name}</span>
+                      {ml.effort && <span className="model-effort">{ml.effort}</span>}</>
+                    )}
                     {activeLimit && <AlertTriangle size={13} className="model-limit-ic" aria-hidden="true" />}
                   </button>
                 )}
