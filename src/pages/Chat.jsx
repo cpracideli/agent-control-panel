@@ -1552,7 +1552,19 @@ function ProviderLimitModal({ limit, lang, refreshing, onRefresh, onSwitchProvid
   );
 }
 
-function ModelPickerSheet({ chat, providers, usage, onChange, onClose }) {
+// Estado do modo automático para o seletor: conversa (locks) > bot (autoTier/autoProvider) > global (settings.routing).
+function autoModeStatus(info, bot, rt) {
+  const eff = (v, g) => v === 'on' ? true : v === 'off' ? false : (!rt || Boolean(g));
+  const bT = bot?.autoTier || '', bP = bot?.autoProvider || '';
+  const on = eff(bT, rt?.autoTier) || eff(bP, rt?.autoProvider);
+  const locked = Boolean(info?.autoLock || info?.tierLock || info?.providerLock);
+  let hint = 'Escolhe provedor e modelo pela complexidade da tarefa';
+  if (!on) hint = 'Desligado nas Configurações: ligue o /auto para valer';
+  else if (bT === 'off' && bP === 'off') hint = 'O bot ' + (bot?.name || 'bot') + ' fixa modelo e provedor';
+  return { locked, on, hint };
+}
+
+function ModelPickerSheet({ chat, providers, usage, onChange, onClose, autoMode, onAutoMode, autoBusy }) {
   const { t, lang } = useI18n();
   if (!chat || !providers) return null;
   const now = Date.now();
@@ -1574,6 +1586,22 @@ function ModelPickerSheet({ chat, providers, usage, onChange, onClose }) {
 
   return (
     <Sheet title={t('chat.model')} onClose={onClose}>
+      <div className="group-label">Modo</div>
+      <div className="group">
+        <button type="button" disabled={autoBusy} className={'group-row press' + (!autoMode?.locked ? ' on' : '')}
+          onClick={() => { if (autoMode?.locked) { haptic('light'); onAutoMode(false); } }}>
+          <span className="row-ic ic-prov"><Wand2 size={17} /></span>
+          <span className="grow"><b>Automático</b><small className="muted">{autoMode?.hint}</small></span>
+          {!autoMode?.locked && <Check size={17} />}
+        </button>
+        <button type="button" disabled={autoBusy} className={'group-row press' + (autoMode?.locked ? ' on' : '')}
+          onClick={() => { if (!autoMode?.locked) { haptic('light'); onAutoMode(true); } }}>
+          <span className="row-ic ic-prov"><Lock size={17} /></span>
+          <span className="grow"><b>Fixo</b><small className="muted">Usa o provedor e o modelo escolhidos abaixo</small></span>
+          {autoMode?.locked && <Check size={17} />}
+        </button>
+      </div>
+
       <div className="group-label">{t('chat.provider')}</div>
       <div className="group">
         {providers.providers.map((p) => {
@@ -2329,10 +2357,10 @@ export default function Chat({ openMore, me }) {
     catch (e) { setChatInfo(prev); toast(e.message, 'err'); }
   };
   const [autoBusy, setAutoBusy] = useState(false);
-  const toggleAutoLock = async () => {
+  const setAutoLock = async (next) => {
     if (!info || autoBusy) return;
     const locked = Boolean(info.autoLock || info.tierLock || info.providerLock);
-    const next = !locked;
+    if (next === locked) return;
     const prev = chatInfo;
     haptic('light');
     setAutoBusy(true);
@@ -2906,36 +2934,10 @@ export default function Chat({ openMore, me }) {
                     <ProvIcon id={info?.provider} size={14} />
                     <span className="ellipsis">{ml.name}</span>
                     {ml.effort && <span className="model-effort">{ml.effort}</span>}
+                    {info && <span className="model-effort">{info.autoLock || info.tierLock || info.providerLock ? 'fixo' : 'auto'}</span>}
                     {activeLimit && <AlertTriangle size={13} className="model-limit-ic" aria-hidden="true" />}
                   </button>
                 )}
-                {info && (() => {
-                  const rt = settingsL.data?.routing;
-                  // Precedência: conversa (locks) > bot (autoTier/autoProvider 'on'|'off') > global (settings.routing)
-                  const eff = (botVal, globalVal) => botVal === 'on' ? true : botVal === 'off' ? false : (!rt || Boolean(globalVal));
-                  const bTier = activeBot?.autoTier || '', bProv = activeBot?.autoProvider || '';
-                  const tierOn = eff(bTier, rt?.autoTier), provOn = eff(bProv, rt?.autoProvider);
-                  const globalOn = tierOn || provOn;
-                  const botForcedOn = (bTier === 'on' || bProv === 'on') && rt && !(rt.autoTier || rt.autoProvider);
-                  const botFixed = bTier === 'off' && bProv === 'off';
-                  const botName = activeBot?.name || 'bot';
-                  const locked = Boolean(info.autoLock || info.tierLock || info.providerLock);
-                  const partial = locked && !(info.tierLock && info.providerLock) && !info.autoLock;
-                  const tip = locked
-                    ? (partial ? (info.tierLock ? 'Modelo fixo' : 'Provedor fixo') + ' nesta conversa' : 'Modelo e provedor fixos nesta conversa') + ' · toque para liberar o /auto'
-                    : globalOn
-                      ? (botForcedOn ? `/auto ativo pelo bot ${botName} (global desligado)` : 'Roteamento automático ativo nesta conversa')
-                        + (!tierOn ? ` · modelo fixo ${bTier === 'off' ? 'no bot' : 'nas Configurações'}` : !provOn ? ` · provedor fixo ${bProv === 'off' ? 'no bot' : 'nas Configurações'}` : '') + ' · toque para fixar modelo e provedor'
-                      : botFixed ? `O bot ${botName} está com modelo e provedor fixos · a trava da conversa só vale se o bot herdar ou ligar o /auto`
-                        : '/auto está desligado nas Configurações · a trava só vale quando ele for ligado';
-                  return (
-                    <button type="button" className={'auto-pill press' + (locked ? ' locked' : globalOn ? ' on' : ' muted')}
-                      onClick={toggleAutoLock} disabled={autoBusy} aria-pressed={!locked} aria-label={tip} title={tip}>
-                      {locked ? <Lock size={13} /> : <Wand2 size={13} />}
-                      <span>{locked ? 'Fixo' : 'Auto'}</span>
-                    </button>
-                  );
-                })()}
               </div>
               <span className="grow" />
               {empty && canRecord() && (
@@ -3052,7 +3054,10 @@ export default function Chat({ openMore, me }) {
           chat={info}
           providers={providers.data}
           usage={usage.data}
-          onChange={change}
+          onChange={(b) => change(autoModeStatus(info, activeBot, settingsL.data?.routing).locked ? b : { ...b, autoLock: true })}
+          autoMode={autoModeStatus(info, activeBot, settingsL.data?.routing)}
+          onAutoMode={setAutoLock}
+          autoBusy={autoBusy}
           onClose={() => setShowModelPicker(false)}
         />
       )}
