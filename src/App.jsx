@@ -245,8 +245,10 @@ function MoreList({ me, page, go, install, logout, onClose, dock, morePages, ope
       : notif.enabled
         ? (notif.pushSubscribed ? t('notif.pushActive') : t('notif.browserActive'))
         : t('notif.hint');
-  const showSearchShortcut = !dock.includes('search');
-  const showInboxShortcut = !dock.includes('inbox');
+  const dockHiddenOnChat = Boolean(onClose) && page === 'chat';
+  const showSearchShortcut = dockHiddenOnChat || !dock.includes('search');
+  const showInboxShortcut = dockHiddenOnChat || !dock.includes('inbox');
+  const visiblePages = dockHiddenOnChat ? PAGES : morePages;
   const dockLabel = (id) => (t('dock.label.' + id) !== 'dock.label.' + id ? t('dock.label.' + id) : t('nav.' + id));
   return (
     <>
@@ -273,7 +275,7 @@ function MoreList({ me, page, go, install, logout, onClose, dock, morePages, ope
         </>
       )}
       {PAGE_GROUPS.map((g) => {
-        const items = morePages.filter((p) => p.group === g);
+        const items = visiblePages.filter((p) => p.group === g);
         if (!items.length) return null;
         return (
           <div key={g}>
@@ -556,6 +558,7 @@ export default function App() {
         setInboxOpen(true);
         return;
       }
+      setMore(false);
       setInboxOpen(false);
       stackNavRef.current.go(pageFromHash());
     };
@@ -645,8 +648,12 @@ export default function App() {
     ? 'search'
     : inboxOpen && dock.includes('inbox')
       ? 'inbox'
-      : nav.tab;
-  const dockIndex = dock.indexOf(activeDockId);
+      : more && dock.includes('more')
+        ? 'more'
+        : dock.includes(page)
+          ? page
+          : null;
+  const dockIndex = activeDockId ? dock.indexOf(activeDockId) : -1;
   const moreProps = { me, page, go, install, logout, dock, morePages, openDockSettings: () => setDockModal(true), openSearch: () => { setInboxOpen(false); setSearchOpen(true); }, openInbox: () => { setSearchOpen(false); setInboxOpen(true); }, inboxCount: navStatus.inboxCount };
   const renderScreen = (id, depth, isTop, cls, prev) => (
     <Screen key={id} id={id} depth={depth} isTop={isTop} active={tabOf(id) === nav.tab} cls={cls}

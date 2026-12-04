@@ -163,7 +163,8 @@ export function ListRow({ leading, title, badges, subtitle, trailing, onOpen, sw
         style={{ transform: offset ? `translateX(${offset}px)` : undefined, transition: st.current?.dragging ? 'none' : undefined }}>
         {leading && <span className="nrow-lead">{leading}</span>}
         <span className="nrow-text">
-          <span className="nrow-title"><b className="ellipsis">{title}</b>{badges}</span>
+          <b className="nrow-title-text ellipsis-2">{title}</b>
+          {badges && <span className="nrow-badges">{badges}</span>}
           {subtitle && <span className="nrow-sub">{subtitle}</span>}
         </span>
         {trailing}

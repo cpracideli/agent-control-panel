@@ -284,12 +284,14 @@ export default function Dashboards() {
               <div key={p.id} className="bot-card">
                 <div className="row">
                   <span className="row-ic ic-dashboards" style={{ width: 38, height: 38, borderRadius: 11 }}><FileCode2 size={19} /></span>
-                  <div className="grow">
-                    <div className="row wrap">
-                      <b>{p.title}</b>
-                      <Badge kind={p.public ? 'ok' : 'muted'}>{p.public ? t('pg.publicBadge') : t('pg.privateBadge')}</Badge>
-                      {p.hasData && <Badge kind="ok">Mini-App</Badge>}
-                      <Badge>{t('pg.revs', { n: p.revisions || 1 })}</Badge>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="row wrap pg-card-head">
+                      <b className="pg-card-title ellipsis-2">{p.title}</b>
+                      <span className="row wrap pg-card-badges">
+                        <Badge kind={p.public ? 'ok' : 'muted'}>{p.public ? t('pg.publicBadge') : t('pg.privateBadge')}</Badge>
+                        {p.hasData && <Badge kind="ok">Mini-App</Badge>}
+                        <Badge>{t('pg.revs', { n: p.revisions || 1 })}</Badge>
+                      </span>
                     </div>
                     <div className="muted small ellipsis-2">{p.description || ('/' + p.id)}</div>
                   </div>
