@@ -11,6 +11,7 @@ import { ContextMenuHost, PullToRefresh, ScreenCtx } from './native.jsx';
 import { useEdgeBack, useNavStack } from './stack.jsx';
 import { ViewerHost } from './viewer.jsx';
 import { WaCallsProvider, useWaCalls } from './lib/wacalls.jsx';
+import { isDockScrollTarget, nextDockHideState } from './lib/dockAutoHide.js';
 import WaCallsGlobalOverlay from './components/WaCallsGlobal.jsx';
 import Login from './pages/Login.jsx';
 import Chat from './pages/Chat.jsx';
@@ -144,7 +145,9 @@ function useKeyboardFlag() {
       // the on-screen keyboard only exists while a field has focus; a smaller viewport alone (rotation,
       // split screen) must not hide the dock
       const focused = isField(document.activeElement);
-      root.classList.toggle('kb-open', mobile() && focused);
+      const kbOpen = mobile() && focused;
+      root.classList.toggle('kb-open', kbOpen);
+      if (kbOpen) root.classList.remove('dock-hidden');
       root.classList.toggle('kb-shrunk', Boolean(vv) && focused && vv.height < baseH * 0.78);
       if (vv) root.style.setProperty('--vv-h', Math.round(vv.height) + 'px');
     };
@@ -157,6 +160,58 @@ function useKeyboardFlag() {
     return () => {
       document.removeEventListener('focusin', update); document.removeEventListener('focusout', onFocusOut);
       vv?.removeEventListener('resize', onResize); root.classList.remove('kb-open', 'kb-shrunk');
+    };
+  }, []);
+}
+
+// Mobile-only dock auto-hide on scroll: hides when scrolling away from the resting edge
+// (up in chat, down on other pages) and reveals when scrolling back or near the edge.
+function useDockAutoHide(routeKey) {
+  const stateRef = useRef(new WeakMap());
+
+  useEffect(() => {
+    document.documentElement.classList.remove('dock-hidden');
+    stateRef.current = new WeakMap();
+  }, [routeKey]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const mq = window.matchMedia('(max-width: 820px)');
+    const reset = () => {
+      root.classList.remove('dock-hidden');
+      stateRef.current = new WeakMap();
+    };
+    const onScroll = (e) => {
+      if (!mq.matches) {
+        if (root.classList.contains('dock-hidden')) root.classList.remove('dock-hidden');
+        return;
+      }
+      if (root.classList.contains('kb-open') || root.classList.contains('in-call')) return;
+      const target = e.target;
+      if (!isDockScrollTarget(target, window.innerHeight)) return;
+      const isChat = target.classList.contains('chat-scroll');
+      const prev = stateRef.current.get(target);
+      const next = nextDockHideState(prev, {
+        scrollTop: target.scrollTop,
+        scrollHeight: target.scrollHeight,
+        clientHeight: target.clientHeight,
+        isChat,
+        hidden: root.classList.contains('dock-hidden'),
+      });
+      stateRef.current.set(target, next);
+      root.classList.toggle('dock-hidden', next.nextHidden);
+    };
+    const onMq = (e) => { if (!e.matches) reset(); };
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    window.addEventListener('hashchange', reset);
+    window.addEventListener('acp:open-chat', reset);
+    mq.addEventListener?.('change', onMq);
+    return () => {
+      document.removeEventListener('scroll', onScroll, { capture: true });
+      window.removeEventListener('hashchange', reset);
+      window.removeEventListener('acp:open-chat', reset);
+      mq.removeEventListener?.('change', onMq);
+      root.classList.remove('dock-hidden');
     };
   }, []);
 }
@@ -477,6 +532,7 @@ export default function App() {
   const install = useInstall();
   const online = useOnline();
   useKeyboardFlag();
+  useDockAutoHide(`${nav.tab}:${page}`);
   const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW();
 
   const userKey = (me?.email || 'password').toLowerCase();

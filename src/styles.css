@@ -3536,3 +3536,32 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
 @media (prefers-reduced-transparency: reduce) {
   .proj-pill { background: var(--card) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }
+
+/* Mobile dock auto-hide on scroll + composer sliding into its place without shifting chat messages */
+@media (max-width: 820px) {
+  .dock {
+    transition: opacity 250ms ease-out, transform 250ms ease-out;
+  }
+  html.dock-hidden:not(.kb-open) .dock {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-50%) translateY(calc(100% + 28px));
+  }
+  .composer-dock {
+    transition: bottom 250ms ease-out;
+  }
+  html.dock-hidden:not(.kb-open) .composer-dock {
+    bottom: calc(env(safe-area-inset-bottom) + 8px);
+  }
+}
+@media (max-width: 820px) and (prefers-reduced-motion: reduce) {
+  .dock {
+    transition: opacity 250ms ease-out;
+  }
+  html.dock-hidden:not(.kb-open) .dock {
+    transform: translateX(-50%);
+  }
+  .composer-dock {
+    transition: none;
+  }
+}
