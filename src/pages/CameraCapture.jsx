@@ -3,19 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw } from 'lucide-react';
 import { IconButton, Modal } from '../ui.jsx';
 
-export default function CameraCapture({ onPhoto, label = 'Câmera', openRef, hideButton = false }) {
+export default function CameraCapture({ onPhoto, label = 'Câmera' }) {
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState('');
   const [facing, setFacing] = useState('environment');
   const vid = useRef(null); const stream = useRef(null); const fallback = useRef(null);
   const canLive = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
-
-  const trigger = () => (canLive ? setOpen(true) : fallback.current?.click());
-  useEffect(() => {
-    if (!openRef) return undefined;
-    openRef.current = { open: trigger };
-    return () => { openRef.current = null; };
-  });
 
   const stop = () => { stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null; };
   useEffect(() => {
@@ -36,7 +29,7 @@ export default function CameraCapture({ onPhoto, label = 'Câmera', openRef, hid
 
   return (
     <>
-      {!hideButton && <IconButton icon={Camera} className="ghost cbtn cbtn-cam" size={20} label={label} onClick={trigger} />}
+      <IconButton icon={Camera} className="ghost cbtn" size={20} label={label} onClick={() => (canLive ? setOpen(true) : fallback.current?.click())} />
       <input ref={fallback} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onPhoto(f); e.target.value = ''; }} />
       {open && (
         <Modal title="Tirar foto" onClose={() => setOpen(false)}>

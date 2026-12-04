@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Camera, Check, ChevronDown, ChevronRight, Clock, Copy, ChevronLeft, Ellipsis, Flag, FolderGit2, GitBranch, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Paperclip, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, ChevronRight, Clock, Copy, ChevronLeft, Ellipsis, Flag, FolderGit2, GitBranch, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
 import { bridge, localCache } from '../api.js';
 import { store, useI18n, useT } from '../i18n.jsx';
 import { MAX_FILE, MessageFiles, PendingFiles, RecordingTimer, SpeakButton, canRecord, hasTTS, pickAudioMime, prepareCallAudio, readAsBase64, setAudioSession, setCallAudioMode, speak, speakAndWait, stopSpeaking, unlockSpeech, useRecorder } from './chatMedia.jsx';
@@ -13,7 +13,7 @@ import { BotAvatar, BotSelect } from './Bots.jsx';
 import CameraCapture from './CameraCapture.jsx';
 import { provName } from '../prov.js';
 import { ProvIcon, ProvMark } from '../ProvIcon.jsx';
-import { Disclosure, LongPressButton, openContextMenu, useIsMobile, useLongPress, useScreen } from '../native.jsx';
+import { Disclosure, LongPressButton, openContextMenu, useLongPress, useScreen } from '../native.jsx';
 import { openDocument, openImage } from '../viewer.jsx';
 import ChannelMark from '../components/ChannelMark.jsx';
 import { MoveToProjectSheet, ProjectContextSheet, ProjectFormModal, ProjectTile } from '../components/ProjectParts.jsx';
@@ -1919,21 +1919,8 @@ export default function Chat({ openMore, me }) {
   const rootRef = useRef(null);
   const openRef = useRef(false);
   openRef.current = showList;
-  const isMobile = useIsMobile();
   const [showOpts, setShowOpts] = useState(false);
-  const [showBotPicker, setShowBotPicker] = useState(false);
   const [showModelPicker, setShowModelPicker] = useState(false);
-  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const camRef = useRef(null);
-  const attachMenuRef = useRef(null);
-  useEffect(() => {
-    if (!attachMenuOpen) return undefined;
-    const onDown = (e) => { if (!attachMenuRef.current?.contains(e.target)) setAttachMenuOpen(false); };
-    const onKey = (e) => { if (e.key === 'Escape') setAttachMenuOpen(false); };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
-  }, [attachMenuOpen]);
   const [limitModal, setLimitModal] = useState(null);
   const [refreshingLimit, setRefreshingLimit] = useState(false);
   const [limitNow, setLimitNow] = useState(() => Date.now());
@@ -2732,24 +2719,6 @@ export default function Chat({ openMore, me }) {
           <IconButton icon={listHidden ? PanelLeftOpen : PanelLeftClose} className="ghost bare only-desktop list-toggle" label={(listHidden ? t('chat.showList') : t('chat.hideList')) + ' (⌘/Ctrl+B)'} aria-controls="chat-list" aria-expanded={!listHidden} onClick={toggleListHidden} />
           {listHidden && <IconButton icon={SquarePen} className="ghost bare only-desktop list-toggle" label={t('chat.new')} onClick={newChat} />}
           <div className="chat-head-title">{sessNote && <ChannelMark channel={sessNote.channel} size={14} />}{info ? info.title : t('chat.new')}</div>
-          {!activeProject && (
-            <button
-              type="button"
-              className="chat-head-bot only-mobile press"
-              onClick={() => { if (info && (botsL.data || []).length > 1) setShowBotPicker(true); }}
-              aria-label={(activeBot?.name || 'Agent') + (live ? ' — trabalhando' : '')}
-              disabled={!info || (botsL.data || []).length <= 1}
-            >
-              {activeBot
-                ? <BotAvatar bot={activeBot} size={24} className="chat-head-bot-av" />
-                : <span className="chat-head-bot-av-fb" aria-hidden><Bot size={15} /></span>}
-              <span className="chat-head-bot-info">
-                <span className="chat-head-bot-name ellipsis">{activeBot?.name || 'Agent'}</span>
-                {live && <span className="chat-head-bot-status ellipsis">trabalhando…</span>}
-              </span>
-              {info && (botsL.data || []).length > 1 && <ChevronDown size={13} className="chat-head-bot-chev" aria-hidden />}
-            </button>
-          )}
           {info && activeProject && (
             <button
               type="button"
@@ -2950,26 +2919,10 @@ export default function Chat({ openMore, me }) {
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia('(hover: hover)').matches) { e.preventDefault(); send(); } }}
             />
             </>}
-            {attachMenuOpen && isMobile && (
-              <div className="attach-menu" ref={attachMenuRef} role="menu" aria-label={t('chat.attach')}>
-                <button type="button" role="menuitem" className="attach-menu-item press" onClick={() => { setAttachMenuOpen(false); fileRef.current?.click(); }}>
-                  <Paperclip size={16} /><span>Anexar arquivo</span>
-                </button>
-                <button type="button" role="menuitem" className="attach-menu-item press" onClick={() => { setAttachMenuOpen(false); camRef.current?.open(); }}>
-                  <Camera size={16} /><span>Tirar foto</span>
-                </button>
-                {ml && (
-                  <button type="button" role="menuitem" className="attach-menu-item press" onClick={() => { setAttachMenuOpen(false); setShowModelPicker(true); }}>
-                    <ProvIcon id={info?.provider} size={16} />
-                    <span className="ellipsis">{ml.name}{info ? (info.autoLock || info.tierLock || info.providerLock ? ' · fixo' : ' · auto') : ''}</span>
-                  </button>
-                )}
-              </div>
-            )}
             <div className="composer-bar">
               <div className="cb-left">
-                <IconButton icon={Plus} className={'ghost cbtn cbtn-plus' + (attachMenuOpen ? ' on' : '')} size={21} label={t('chat.attach')} onClick={() => (isMobile ? setAttachMenuOpen((v) => !v) : fileRef.current?.click())} />
-                <CameraCapture openRef={camRef} onPhoto={(f) => addFiles([f])} />
+                <IconButton icon={Plus} className="ghost cbtn" size={21} label={t('chat.attach')} onClick={() => fileRef.current?.click()} />
+                <CameraCapture onPhoto={(f) => addFiles([f])} />
                 {ml && (
                   <button
                     type="button"
@@ -2987,7 +2940,7 @@ export default function Chat({ openMore, me }) {
                 )}
               </div>
               <span className="grow" />
-              {empty && canRecord() && (!isMobile || !live || (hold && rec.recording)) && (
+              {empty && canRecord() && (
                 <div className="mic-slot" key="mic-slot">
                   {hold && rec.recording && <span className="rec-lock" style={{ opacity: Math.min(1, 0.45 - hold.dy / 80) }}><Lock size={15} /></span>}
                   {micButton}
@@ -3093,33 +3046,6 @@ export default function Chat({ openMore, me }) {
             <button className="group-row press danger-text" onClick={() => { setShowOpts(false); remove(current); }}>
               <span className="row-ic ic-logout"><Trash2 size={17} /></span><span className="grow">{t('chat.delete')}</span>
             </button>
-          </div>
-        </Sheet>
-      )}
-      {showBotPicker && info && (botsL.data || []).length > 1 && (
-        <Sheet title={t('bots.label')} onClose={() => setShowBotPicker(false)}>
-          {lockHint && <p className="muted small" style={{ margin: '0 4px 10px' }}>{lockHint}</p>}
-          <div className="group">
-            {(botsL.data || []).map((b) => {
-              const curId = info.bot || 'default';
-              const active = b.id === curId;
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  className={'group-row press' + (active ? ' on' : '')}
-                  disabled={Boolean(lockHint)}
-                  onClick={() => { setShowBotPicker(false); if (!active) change({ bot: b.id }); }}
-                >
-                  <BotAvatar bot={b} size={28} />
-                  <span className="grow" style={{ minWidth: 0 }}>
-                    <b className="ellipsis">{b.name}</b>
-                    {b.description && <small className="muted ellipsis">{b.description}</small>}
-                  </span>
-                  {active && <Check size={17} style={{ color: 'var(--accent)', flex: 'none' }} />}
-                </button>
-              );
-            })}
           </div>
         </Sheet>
       )}

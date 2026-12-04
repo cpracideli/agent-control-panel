@@ -229,12 +229,11 @@ export default function Command() {
   }
 
   return (
-    <div className="page cc-page">
+    <div className="page">
       <div className="cc-subtabs-row">{subTabs}</div>
       <ErrorBox error={ov.error && 'Ponte: ' + ov.error} onRetry={() => ov.reload()} />
       {!onboardDismissed && (
         <Card
-          className="cc-onboard-card"
           title={t('cc.onboardTitle')}
           icon={Sparkles}
           actions={<button type="button" className="ghost small" aria-label={t('common.close')} onClick={dismissOnboard}><X size={15} /></button>}
