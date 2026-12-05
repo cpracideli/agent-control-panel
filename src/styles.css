@@ -523,11 +523,12 @@ pre.logs { max-height: 65vh; min-height: 300px; }
 /* Installed app (PWA): the status bar sits over the top of the page, so the header
    content gets extra room and the glass bar extends behind the status bar. */
 @media (max-width: 820px) and (display-mode: standalone) {
-  :root { --top-safe: max(env(safe-area-inset-top), 24px); }
-  .topbar { padding-top: calc(var(--top-safe) + 16px); }
-  .chat-head { padding-top: calc(var(--top-safe) + 12px); padding-bottom: 8px; }
-  .chat-scroll { padding-top: calc(var(--top-safe) + 76px); }
-  .chat-list { padding-top: calc(var(--top-safe) + 14px); }
+  /* no artificial minimum: the bar sits right under the status bar, like a native app */
+  :root { --top-safe: env(safe-area-inset-top, 0px); }
+  .topbar { padding-top: calc(var(--top-safe) + 6px); }
+  .chat-head { padding-top: calc(var(--top-safe) + 4px); padding-bottom: 6px; }
+  .chat-scroll { padding-top: calc(var(--top-safe) + 64px); }
+  .chat-list { padding-top: calc(var(--top-safe) + 10px); }
   .login-tools, .toasts { top: calc(var(--top-safe) + 10px); }
   .sheet-bg, .modal-bg { padding-top: calc(var(--top-safe) + 16px); }
 }
