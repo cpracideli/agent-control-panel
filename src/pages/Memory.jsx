@@ -123,7 +123,7 @@ function Viewer({ title, meta, body, onEdit, onDelete, onSuggest, onClose }) {
   );
 }
 
-function AiMemory({ link, onLinkDone }) {
+function AiMemory({ link, onLinkDone, leaveTick }) {
   const t = useT();
   const f = useFmt();
   const toast = useToast();
@@ -173,6 +173,7 @@ function AiMemory({ link, onLinkDone }) {
     onLinkDone();
   }, [link]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeViewer = () => { setOpen(null); if (hashItemParts('memory').length) replaceHash('#/memory'); };
+  useEffect(() => { if (leaveTick) setOpen(null); }, [leaveTick]);
 
   return (
     <>
@@ -223,7 +224,7 @@ function AiMemory({ link, onLinkDone }) {
   );
 }
 
-function LocalMemory({ link, onLinkDone }) {
+function LocalMemory({ link, onLinkDone, leaveTick }) {
   const t = useT();
   const f = useFmt();
   const toast = useToast();
@@ -251,6 +252,7 @@ function LocalMemory({ link, onLinkDone }) {
     onLinkDone();
   }, [link, data.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeViewer = () => { setOpen(null); if (hashItemParts('memory').length) replaceHash('#/memory'); };
+  useEffect(() => { if (leaveTick) setOpen(null); }, [leaveTick]);
   const del = async (x) => {
     if (!(await confirm(t('mem.deleteConfirm', { n: x.name })))) return;
     try { await mem.deleteLocal(x.file); toast(t('mem.deletedLocal')); setOpen(null); data.reload(true); } catch (e) { toast(e.message, 'err'); }
@@ -306,7 +308,8 @@ export default function Memory() {
     return p === 'local' || p === 'graph' ? p : 'ai';
   });
   // #/memory/ai/<proj>/<path> · #/memory/local/<arquivo> · #/memory/graph
-  const [linked, clearLinked] = useHashItem('memory');
+  const [leaveTick, setLeaveTick] = useState(0);
+  const [linked, clearLinked] = useHashItem('memory', () => setLeaveTick((n) => n + 1));
   useEffect(() => {
     if (!linked) return;
     if (['ai', 'local', 'graph'].includes(linked[0])) setTab(linked[0]);
@@ -320,7 +323,7 @@ export default function Memory() {
         <button type="button" className={tab === 'local' ? 'on' : ''} onClick={() => setTab('local')}><FileText size={14} /> {t('mem.local')}</button>
         <button type="button" className={tab === 'graph' ? 'on' : ''} onClick={() => setTab('graph')}><Network size={14} /> Grafo</button>
       </div>
-      {tab === 'ai' ? <AiMemory link={link} onLinkDone={clearLinked} /> : tab === 'graph' ? <MemoryGraph /> : <LocalMemory link={link} onLinkDone={clearLinked} />}
+      {tab === 'ai' ? <AiMemory link={link} onLinkDone={clearLinked} leaveTick={leaveTick} /> : tab === 'graph' ? <MemoryGraph /> : <LocalMemory link={link} onLinkDone={clearLinked} leaveTick={leaveTick} />}
     </div>
   );
 }

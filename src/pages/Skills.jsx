@@ -102,7 +102,7 @@ export default function Skills() {
     </>
   );
   // Deep link #/skills/SLUG (Cmd+K ou URL direta) abre a ficha da skill — no desktop também, como sheet.
-  const [linked, clearLinked] = useHashItem('skills');
+  const [linked, clearLinked] = useHashItem('skills', () => setDetail(null));
   useEffect(() => {
     if (!linked || !skills.data) return;
     if (skills.data.some((x) => x.slug === linked[0])) setDetail(linked[0]);

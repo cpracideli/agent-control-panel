@@ -502,7 +502,7 @@ export default function Bots() {
   );
 
   // Deep link #/bots/ID (Cmd+K, Command, URL direta) abre a ficha do bot — no desktop também, como sheet.
-  const [linked, clearLinked] = useHashItem('bots');
+  const [linked, clearLinked] = useHashItem('bots', () => setDetail(null));
   useEffect(() => {
     if (!linked || !bots.data) return;
     if (bots.data.some((b) => b.id === linked[0])) setDetail(linked[0]);

@@ -1,7 +1,7 @@
 // Deep links por aba: #/board/ID, #/bots/ID, #/skills/SLUG, #/memory/<tab>/<item>...
 // O App troca de aba via hashchange ou via evento acp:navigate (que usa replaceState e NÃO dispara hashchange),
 // então as páginas escutam os dois para abrir o item alvo mesmo já estando montadas.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
 
@@ -24,8 +24,12 @@ export function replaceHash(hash) {
  * Retorna [parts, clear]: parts = segmentos do item pedido no hash da aba `page` (ou null quando nada foi pedido).
  * Cada navegação nova gera um array novo, então dá para reagir mesmo pedindo o mesmo item duas vezes.
  * clear() consome o pedido (a página chama depois de abrir o item).
+ * onLeave (opcional) roda quando o hash vai para OUTRA aba: as páginas ficam montadas na pilha de navegação,
+ * então o detalhe aberto (modal/sheet fixo) precisa fechar para não cobrir a aba nova.
  */
-export function useHashItem(page) {
+export function useHashItem(page, onLeave) {
+  const leaveRef = useRef(onLeave);
+  leaveRef.current = onLeave;
   const [req, setReq] = useState(() => {
     const p = hashItemParts(page);
     return p.length ? p : null;
@@ -34,6 +38,7 @@ export function useHashItem(page) {
     const sync = (raw) => {
       const p = hashItemParts(page, raw);
       if (p.length) setReq(p);
+      else if (!new RegExp('^#/?' + page + '(?:$|[/?#])').test(String(raw || ''))) leaveRef.current?.();
     };
     const onHash = () => sync(window.location.hash);
     const onNav = (e) => { if (e?.detail?.hash) sync(String(e.detail.hash)); };
