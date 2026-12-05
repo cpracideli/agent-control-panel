@@ -296,7 +296,7 @@ export function NotificationsProvider({ authed, children }) {
       try { ev = JSON.parse(e.data); } catch { return; }
       if (!ev || ev.type === 'hello') return;
 
-      if (ev.type === 'message' || ev.type === 'prompt' || ev.type === 'task' || ev.type === 'computer_need_human' || ev.type === 'draft') {
+      if (ev.type === 'message' || ev.type === 'prompt' || ev.type === 'task' || ev.type === 'computer_need_human' || ev.type === 'draft' || ev.type === 'call-summary') {
         window.dispatchEvent(new Event('acp:nav-refresh'));
       } else {
         return;
@@ -304,6 +304,8 @@ export function NotificationsProvider({ authed, children }) {
 
       if (ev.type === 'draft') {
         window.dispatchEvent(new CustomEvent('acp:draft-event', { detail: ev }));
+      } else if (ev.type === 'call-summary') {
+        window.dispatchEvent(new CustomEvent('acp:call-summary', { detail: ev }));
       }
 
       if (!enabledRef.current || pushSubscribedRef.current) return;
@@ -347,6 +349,12 @@ export function NotificationsProvider({ authed, children }) {
         const tag = ev.tag || (ev.id ? 'draft-' + ev.id : 'draft');
         const targetUrl = ev.url || ('/#/inbox?draft=' + encodeURIComponent(ev.id || ''));
         showLocalNotification(title, body, tag, targetUrl, '');
+      } else if (ev.type === 'call-summary') {
+        const title = 'Resumo da ligação';
+        const body = ev.title || '';
+        const tag = ev.tag || (ev.id ? 'call-summary-' + ev.id : 'call-summary');
+        const targetUrl = ev.url || (ev.chatId && String(ev.chatId).startsWith('web:') ? '/#/chat/' + encodeURIComponent(String(ev.chatId).slice(4)) : '/#/inbox');
+        showLocalNotification(title, body, tag, targetUrl, ev.chatId || '');
       }
     };
 

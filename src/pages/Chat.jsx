@@ -15,6 +15,7 @@ import { provName } from '../prov.js';
 import { ProvIcon, ProvMark } from '../ProvIcon.jsx';
 import { Disclosure, LongPressButton, openContextMenu, useLongPress, useScreen } from '../native.jsx';
 import CaptureModal, { CAPTURE_KINDS } from '../components/CaptureModal.jsx';
+import CallSummaryCard from '../components/CallSummaryCard.jsx';
 import { openDocument, openImage } from '../viewer.jsx';
 import ChannelMark from '../components/ChannelMark.jsx';
 import { MoveToProjectSheet, ProjectContextSheet, ProjectFormModal, ProjectTile } from '../components/ProjectParts.jsx';
@@ -1373,7 +1374,7 @@ function CaptureButtons({ onPick }) {
   );
 }
 
-const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onResend, retryText, onRetryText, onQuote, onFork, onCorrect, onCapture, bot, botsById, term }) {
+const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onResend, retryText, onRetryText, onQuote, onFork, onCorrect, onCapture, onUpdateCard, bot, botsById, term }) {
   const onRetry = retryText && onRetryText ? () => onRetryText(retryText) : undefined;
   const { t, lang } = useI18n();
   const f = useFmt();
@@ -1423,6 +1424,7 @@ const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onRe
       </div>
     );
   }
+  const callCard = m.meta?.card?.type === 'call-summary' ? m.meta.card : null;
   return (
     <div className={'msg bot' + (m.error ? ' error' : '') + (m.stopped ? ' stopped' : '') + extra} {...lp} title={m.at ? new Date(m.at).toLocaleString(lang) : undefined}>
       <MsgTime at={m.at} lang={lang} />
@@ -1432,7 +1434,9 @@ const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onRe
         <PromptList prompts={m.prompts} term={term} />
         <ToolList tools={m.tools} term={term} />
         <MessageFiles files={m.files} bot />
-        {m.text ? <Md text={m.text} /> : null}
+        {callCard
+          ? <CallSummaryCard card={callCard} onCardUpdate={(nextCard) => onUpdateCard?.(m.id, nextCard)} />
+          : (m.text ? <Md text={m.text} /> : null)}
         <div className="msg-meta">
           {bot && bot.id !== 'default' && <span>{bot.name}</span>}
           {m.provider && <ProvMark id={m.provider} size={13} />}
@@ -2431,6 +2435,7 @@ export default function Chat({ openMore, me }) {
     retry: (txt) => latest.current.retry(txt),
     inspectTrace: (tid) => latest.current.inspectTrace(tid),
     capture: (kind, m) => latest.current.capture(kind, m),
+    updateCard: (msgId, card) => latest.current.updateCard(msgId, card),
   }), []);
 
   const select = (id, replace) => {
@@ -2515,7 +2520,26 @@ export default function Chat({ openMore, me }) {
           }
         }
       }
-      else if (ev.type === 'update') setMessages((ms) => ms.map((m) => (m.id === ev.id ? { ...m, ...ev.patch } : m)));
+      else if (ev.type === 'update') {
+        setMessages((ms) => ms.map((m) => {
+          if (m.id !== ev.id) return m;
+          const p = ev.patch || {};
+          if (p.meta && m.meta) {
+            const mergedMeta = { ...m.meta, ...p.meta };
+            if (p.meta.card && m.meta.card) {
+              mergedMeta.card = {
+                ...m.meta.card,
+                ...p.meta.card,
+                ...(p.meta.card.done || m.meta.card.done
+                  ? { done: { ...(m.meta.card.done || {}), ...(p.meta.card.done || {}) } }
+                  : {}),
+              };
+            }
+            return { ...m, ...p, meta: mergedMeta };
+          }
+          return { ...m, ...p };
+        }));
+      }
       else if (ev.type === 'start') { setLive({ started: Date.now(), texts: [], tools: [], delegations: [], prompts: [], provider: ev.provider, bot: ev.bot }); setQueuedAhead((q) => Math.max(0, q - 1)); chatTracesL.reload(true); notifyNav(); }
       else if (ev.type === 'init') setLive((l) => l && { ...l, model: ev.model, mcp: ev.mcp });
       else if (ev.type === 'text') setLive((l) => l && { ...l, texts: [...l.texts, ev.text] });
@@ -3025,6 +3049,7 @@ export default function Chat({ openMore, me }) {
     retry: (txt) => send(null, txt),
     inspectTrace: (tid) => openChatTraces(current, tid ? 'run' : 'chat', tid || ''),
     capture: (kind, msg) => setCapture({ kind, m: msg }),
+    updateCard: (msgId, card) => setMessages((ms) => ms.map((x) => (x.id === msgId ? { ...x, meta: { ...(x.meta || {}), card } } : x))),
   };
   const mentionQuery = useMemo(() => {
     if ((botsL.data || []).length <= 1) return null;
@@ -3544,7 +3569,7 @@ export default function Chat({ openMore, me }) {
               traceId={m.role === 'assistant' ? matchMessageTrace(m, chatTracesList) : ''}
               onInspectTrace={m.role === 'assistant' ? msgActions.inspectTrace : undefined}
               bot={botsById[m.bot]} botsById={botsById} term={term}
-              onResend={msgActions.resend} onQuote={msgActions.quote} onFork={msgActions.fork} onCorrect={msgActions.correct} onCapture={msgActions.capture}
+              onResend={msgActions.resend} onQuote={msgActions.quote} onFork={msgActions.fork} onCorrect={msgActions.correct} onCapture={msgActions.capture} onUpdateCard={msgActions.updateCard}
               retryText={retryTexts[idx]} onRetryText={msgActions.retry} />
           ))}
           {activeSuggestions.length > 0 && (

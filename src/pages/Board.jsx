@@ -289,6 +289,18 @@ function BoardFilters({ value, onChange, bots, mobile, shown, total }) {
   );
 }
 
+const boardQueryTicketId = (raw = typeof window !== 'undefined' ? window.location.hash : '') => {
+  const str = String(raw || '');
+  if (!/^#\/?board(?:$|[/?#])/.test(str)) return '';
+  const qIdx = str.indexOf('?');
+  if (qIdx < 0) return '';
+  try {
+    return new URLSearchParams(str.slice(qIdx + 1).split('#')[0]).get('ticket') || '';
+  } catch {
+    return '';
+  }
+};
+
 export default function Board() {
   const t = useT();
   const f = useFmt();
@@ -338,16 +350,39 @@ export default function Board() {
     items: STATUSES.filter((st) => st !== tk.status).map((st) => ({ icon: STATUS_META[st]?.icon || Circle, label: t('bd.st.' + st), onClick: () => moveTicket(tk, st) })),
   });
 
-  // Deep link #/board/ID (Cmd+K, Inbox ou URL direta) abre o detalhe do ticket.
+  // Deep link #/board/ID ou #/board?ticket=ID (Cmd+K, Inbox, resumo pós-ligação ou URL direta) abre o detalhe do ticket.
   const [linked, clearLinked] = useHashItem('board', () => setDetailId(null));
+  const [queryTicketReq, setQueryTicketReq] = useState(() => {
+    const id = boardQueryTicketId();
+    return id ? [id] : null;
+  });
   useEffect(() => {
-    if (!linked || !tickets.data) return;
-    if (tickets.data.some((x) => x.id === linked[0])) setDetailId(linked[0]);
+    const sync = (raw) => {
+      const id = boardQueryTicketId(raw);
+      if (id) setQueryTicketReq([id]);
+    };
+    const onHash = () => sync(window.location.hash);
+    const onNav = (e) => { if (e?.detail?.hash) sync(String(e.detail.hash)); };
+    const onRoute = (e) => sync(e?.detail?.hash ?? window.location.hash);
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('acp:navigate', onNav);
+    window.addEventListener('acp:route', onRoute);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('acp:navigate', onNav);
+      window.removeEventListener('acp:route', onRoute);
+    };
+  }, []);
+  useEffect(() => {
+    const targetId = (linked && linked[0]) || (queryTicketReq && queryTicketReq[0]) || '';
+    if (!targetId || !tickets.data) return;
+    if (tickets.data.some((x) => x.id === targetId)) setDetailId(targetId);
     else { toast(t('bd.notFound'), 'err'); replaceHash('#/board'); }
-    clearLinked();
-  }, [linked, tickets.data]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (linked) clearLinked();
+    if (queryTicketReq) setQueryTicketReq(null);
+  }, [linked, queryTicketReq, tickets.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const openDetail = (id) => { setDetailId(id); replaceHash(itemHash('board', id)); };
-  const closeDetail = () => { setDetailId(null); if (hashItemParts('board').length) replaceHash('#/board'); };
+  const closeDetail = () => { setDetailId(null); if (hashItemParts('board').length || boardQueryTicketId()) replaceHash('#/board'); };
 
   const mobile = useIsMobile();
   const runTicket = (tk) => run('run' + tk.id, () => bridge.runTicket(tk.id), t('bd.runStarted')).then(() => { tickets.reload(true); runner.reload(true); });
