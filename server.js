@@ -538,6 +538,33 @@ app.post('/api/push/dispatch', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ---------- prévia de Páginas/Mini-Apps no painel (285135) ----------
+// O iframe da prévia é sandbox sem allow-same-origin (origem "null"), então o fetch do window.PageData injetado
+// pela ponte não passa (CORS + sem cookie). Aqui o HTML ganha um shim que troca o PageData por postMessage;
+// o painel (pai) faz a chamada autenticada só para /pages/<id>/data da própria página.
+const PAGE_DATA_SHIM = '<script>(function(){var n=0,w={};addEventListener("message",function(e){var d=e.data;' +
+  'if(e.source!==parent||!d||d.type!=="pagedata-res"||!w[d.rid])return;var p=w[d.rid];delete w[d.rid];' +
+  'if(d.ok)p[0](d.data);else p[1](new Error(d.error||("HTTP "+d.status)));});' +
+  'function rpc(m,b){return new Promise(function(ok,ko){var rid=++n;w[rid]=[ok,ko];parent.postMessage({type:"pagedata-req",rid:rid,method:m,body:b},"*");});}' +
+  'window.PageData={url:"",get:function(){return rpc("GET")},set:function(d){return rpc("PUT",d||{})},patch:function(d){return rpc("PATCH",d||{})}};})();</script>';
+app.get('/api/page-preview/:id', auth, async (req, res) => {
+  if (!BRIDGE_TOKEN) return res.status(503).type('text/plain').send('BRIDGE_ADMIN_TOKEN não configurado');
+  try {
+    const r = await fetch(BRIDGE_URL + '/admin/pages/' + encodeURIComponent(req.params.id) + '/raw', { headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return res.status(r.status === 401 ? 502 : r.status).type('text/plain').send('Página indisponível');
+    let html = await r.text();
+    const helper = /<script>\(function\(\)\{var U=[\s\S]*?\}\)\(\);<\/script>/;
+    if (helper.test(html)) html = html.replace(helper, (m) => m + PAGE_DATA_SHIM);
+    else if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => m + PAGE_DATA_SHIM);
+    else html = PAGE_DATA_SHIM + html;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(html);
+  } catch (e) {
+    res.status(502).type('text/plain').send('Bridge inacessível: ' + (e.cause?.code || e.message));
+  }
+});
+
 // ---------- semáforo de confiabilidade (0cb331) ----------
 // Sempre 200: se a ponte ainda não tem /admin/reliability (404) ou está fora, devolve { available: false }
 // e o painel esconde o semáforo sem gerar erro de rede no console.

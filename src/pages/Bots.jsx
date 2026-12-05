@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, Brain, Check, Copy, Download, History, MessageSquare, Pencil, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, Upload, Wand2 } from 'lucide-react';
+import { Bot, Brain, Check, Copy, Download, History, LayoutGrid, List, MessageSquare, Pencil, Plus, RotateCcw, Search, ShieldCheck, Sparkles, Star, Trash2, Upload, Wand2, X } from 'lucide-react';
 import { bridge } from '../api.js';
 import { useT } from '../i18n.jsx';
-import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
+import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, Skeleton, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
 import { hashItemParts, itemHash, replaceHash, useHashItem } from '../lib/deepLink.js';
 import { AddButton, DetailSheet, Disclosure, HeaderActions, ListGroup, ListRow, openContextMenu, useIsMobile } from '../native.jsx';
 
@@ -430,6 +430,41 @@ function ImportBotModal({ onClose, onImported }) {
   );
 }
 
+// Times padrão dos bots (285135). Um bot pode declarar `team` próprio; os demais caem em "Outros".
+export const BOT_TEAMS = ['Engenharia', 'Pessoal', 'Operação'];
+const TEAM_OF = {
+  po: 'Engenharia', design: 'Engenharia', arquiteto: 'Engenharia', scrum: 'Engenharia', frontend: 'Engenharia', backend: 'Engenharia', qa: 'Engenharia', infra: 'Engenharia',
+  default: 'Pessoal', familia: 'Pessoal', viagens: 'Pessoal', tradutor: 'Pessoal', video: 'Pessoal',
+  email: 'Operação', arquivista: 'Operação', trabalho: 'Operação', radar: 'Operação',
+};
+export const botTeam = (b) => (typeof b?.team === 'string' && b.team.trim()) || TEAM_OF[b?.id] || 'Outros';
+const FAV_KEY = 'acp_bot_favs';
+function useBotFavs() {
+  const [favs, setFavs] = useState(() => { try { const v = JSON.parse(localStorage.getItem(FAV_KEY) || 'null'); return Array.isArray(v) ? v : null; } catch { return null; } });
+  const toggle = (id, current) => {
+    const base = favs || current;
+    const next = base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+    setFavs(next);
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch {}
+  };
+  return [favs, toggle];
+}
+const FAV_STRIP = 5;
+
+function StarBtn({ on, name, onToggle, inline }) {
+  const props = {
+    className: 'bot-star press' + (on ? ' on' : ''),
+    'aria-pressed': on,
+    'aria-label': (on ? 'Remover dos favoritos: ' : 'Fixar nos favoritos: ') + name,
+    title: on ? 'Remover dos favoritos' : 'Fixar nos favoritos',
+    onClick: (e) => { e.stopPropagation(); e.preventDefault(); onToggle(); },
+  };
+  const icon = <Star size={16} fill={on ? 'currentColor' : 'none'} />;
+  // Dentro de uma linha que já é <button> (ListRow), um <span role="button"> evita botão aninhado.
+  if (inline) return <span role="button" tabIndex={0} {...props} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') props.onClick(e); }}>{icon}</span>;
+  return <button type="button" {...props}>{icon}</button>;
+}
+
 export default function Bots() {
   const t = useT();
   const toast = useToast();
@@ -445,6 +480,12 @@ export default function Bots() {
   const [busy, run] = useAction();
   const mobile = useIsMobile();
   const [detail, setDetail] = useState(null);
+  const [q, setQ] = useState('');
+  const [team, setTeam] = useState('all');
+  const [layout, setLayout] = useState(() => { try { return localStorage.getItem('acp_bots_layout') === 'list' ? 'list' : 'grid'; } catch { return 'grid'; } });
+  const setLayoutPref = (v) => { setLayout(v); try { localStorage.setItem('acp_bots_layout', v); } catch {} };
+  const [favIds, toggleFavRaw] = useBotFavs();
+  const ov = useLoad(() => bridge.overview(), [], { interval: 15000 });
   const defaultBot = (bots.data || []).find((b) => b.isDefault || b.id === 'default') || null;
   const anyGenerating = (bots.data || []).some((b) => b.avatarGenerating);
   useEffect(() => {
@@ -501,6 +542,45 @@ export default function Bots() {
     </>
   );
 
+  const botList = Array.isArray(bots.data) ? bots.data : [];
+  const runningBots = new Set((ov.data?.running || []).map((r) => r.bot).filter(Boolean));
+  const byUse = [...botList].sort((a, b) => (b.chats || 0) - (a.chats || 0));
+  const effFavs = favIds || byUse.slice(0, FAV_STRIP).map((b) => b.id); // sem escolha salva: os mais usados
+  const isFav = (b) => effFavs.includes(b.id);
+  const toggleFav = (b) => toggleFavRaw(b.id, effFavs);
+  const favStrip = botList.filter(isFav).sort((a, b) => (b.chats || 0) - (a.chats || 0)).slice(0, 8);
+  const teams = [...BOT_TEAMS, ...[...new Set(botList.map(botTeam))].filter((x) => !BOT_TEAMS.includes(x)).sort()];
+  const teamCount = (tm) => botList.filter((b) => botTeam(b) === tm).length;
+  const ql = q.trim().toLowerCase();
+  const filtered = botList.filter((b) => (team === 'all' || botTeam(b) === team)
+    && (!ql || `${b.name} ${b.id} ${botTeam(b)} ${b.description || ''} ${provLabel(b)}`.toLowerCase().includes(ql)));
+  const groups = teams.filter((tm) => team === 'all' || tm === team)
+    .map((tm) => [tm, filtered.filter((b) => botTeam(b) === tm).sort((a, b) => Number(isFav(b)) - Number(isFav(a)) || (b.chats || 0) - (a.chats || 0))])
+    .filter(([, items]) => items.length);
+  const showFavs = !ql && team === 'all' && favStrip.length > 0;
+  const searchBox = (
+    <label className="pg-search bots-search">
+      <Search size={15} />
+      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Buscar entre ${botList.length} bots…`} aria-label="Buscar bots" />
+      {q && <button type="button" className="ghost small icon press" aria-label="Limpar busca" onClick={() => setQ('')}><X size={14} /></button>}
+    </label>
+  );
+  const teamChips = (
+    <div className="pg-chips bots-chips" role="tablist" aria-label="Filtrar por time">
+      <button type="button" role="tab" aria-selected={team === 'all'} className={'pg-chip press' + (team === 'all' ? ' on' : '')} onClick={() => setTeam('all')}>Todos ({botList.length})</button>
+      {teams.filter((tm) => teamCount(tm)).map((tm) => (
+        <button key={tm} type="button" role="tab" aria-selected={team === tm} className={'pg-chip press' + (team === tm ? ' on' : '')} onClick={() => setTeam(tm)}>{tm} ({teamCount(tm)})</button>
+      ))}
+    </div>
+  );
+  const noResults = (
+    <div className="pg-empty">
+      <b>{ql ? `Nenhum bot encontrado para "${q}"` : 'Nenhum bot neste time'}</b>
+      <span className="small">Tente buscar por nome, time ({BOT_TEAMS.join(', ')}) ou tarefa.</span>
+      <button type="button" className="ghost small press" onClick={() => { setQ(''); setTeam('all'); }}>Limpar busca</button>
+    </div>
+  );
+
   // Deep link #/bots/ID (Cmd+K, Command, URL direta) abre a ficha do bot — no desktop também, como sheet.
   const [linked, clearLinked] = useHashItem('bots', () => setDetail(null));
   useEffect(() => {
@@ -518,10 +598,12 @@ export default function Bots() {
         <BotAvatar bot={sel} size={72} />
         <h2>{sel.name} {sel.isDefault && <Badge>{t('bots.default')}</Badge>}</h2>
         <p className="muted">{sel.description || t('bots.noDescription')}</p>
+        <div className="row wrap center" style={{ gap: 6 }}><span className="hj-pill">{botTeam(sel)}</span>{runningBots.has(sel.id) && <span className="hj-live"><i aria-hidden />Ativo</span>}</div>
         <div className="row wrap center bot-badges">{chips(sel).map((c) => <span key={c} className="chip">{c}</span>)}</div>
       </>}
       actions={[
         { icon: MessageSquare, label: t('bots.chat'), kind: 'primary', disabled: busy === 'chat' + sel.id, onClick: () => chatWith(sel) },
+        { icon: Star, label: isFav(sel) ? 'Remover dos favoritos' : 'Fixar nos favoritos', onClick: () => toggleFav(sel) },
         { icon: Pencil, label: t('common.edit'), onClick: () => setForm(sel) },
         sel.memory === 'own' && { icon: Brain, label: t('bots.memory'), onClick: () => setMemory(sel) },
         { icon: History, label: t('bots.history'), disabled: !sel.history?.length, onClick: () => setHistory(sel) },
@@ -532,7 +614,7 @@ export default function Bots() {
 
   if (mobile) {
     return (
-      <div className="page page-list">
+      <div className="page page-list bots-mobile">
         <HeaderActions>
           <AddButton label={t('bots.new')} items={[
             { icon: Plus, label: t('bots.new'), onClick: () => setForm({}) },
@@ -541,74 +623,114 @@ export default function Bots() {
           ]} />
         </HeaderActions>
         <ErrorBox error={bots.error} onRetry={() => bots.reload()} />
-        <ListGroup>
-          {(bots.data || []).map((b) => (
-            <ListRow key={b.id} leading={<BotAvatar bot={b} size={40} />} title={b.name}
-              badges={<>{b.isDefault && <Badge>{t('bots.default')}</Badge>}{b.avatarGenerating && <Badge kind="warn">{t('bots.avatarGenerating')}</Badge>}{botAutoChip(b) && <Badge>{botAutoChip(b)}</Badge>}</>}
-              subtitle={b.description || t('bots.noDescription')}
-              onOpen={() => openDetail(b.id)}
-              onLongPress={(rect) => openContextMenu({ rect, title: b.name, items: [
-                { icon: MessageSquare, label: t('bots.chat'), onClick: () => chatWith(b) },
-                { icon: Pencil, label: t('common.edit'), onClick: () => setForm(b) },
-                { icon: Download, label: t('bots.export'), onClick: () => exportBot(b) },
-                !b.isDefault && { icon: Trash2, label: t('common.remove'), danger: true, onClick: () => removeBot(b) },
-              ] })}
-              swipe={[
-                { icon: Pencil, label: t('common.edit'), kind: 'accent', onClick: () => setForm(b) },
-                !b.isDefault && { icon: Trash2, label: t('common.remove'), kind: 'danger', onClick: () => removeBot(b) },
-              ].filter(Boolean)} />
-          ))}
-        </ListGroup>
+        <div className="pg-m-top">{searchBox}{teamChips}</div>
+        {showFavs && (
+          <section className="bots-m-favs" aria-label="Favoritos e mais usados">
+            <div className="group-label row between"><span>Favoritos e mais usados</span><span>{favStrip.length}</span></div>
+            <div className="bots-m-favrow">
+              {favStrip.map((b) => (
+                <button key={b.id} type="button" className="bots-m-fav press" onClick={() => openDetail(b.id)}>
+                  <span className="row between"><BotAvatar bot={b} size={32} /><span className="muted small">{b.chats || 0}</span></span>
+                  <b className="ellipsis">{b.name}</b>
+                  <span className="muted small ellipsis">{botTeam(b)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        {groups.map(([tm, items]) => (
+          <ListGroup key={tm} title={<span className="row between"><span>{tm}</span><span>{items.length}</span></span>}>
+            {items.map((b) => (
+              <ListRow key={b.id} leading={<span className="bots-av-wrap"><BotAvatar bot={b} size={40} />{runningBots.has(b.id) && <i className="bots-live" aria-label="em execução" />}</span>} title={b.name}
+                badges={<>{b.isDefault && <Badge>{t('bots.default')}</Badge>}{b.avatarGenerating && <Badge kind="warn">{t('bots.avatarGenerating')}</Badge>}</>}
+                subtitle={b.description || t('bots.noDescription')}
+                trailing={<StarBtn inline on={isFav(b)} name={b.name} onToggle={() => toggleFav(b)} />}
+                onOpen={() => openDetail(b.id)}
+                onLongPress={(rect) => openContextMenu({ rect, title: b.name, items: [
+                  { icon: MessageSquare, label: t('bots.chat'), onClick: () => chatWith(b) },
+                  { icon: Star, label: isFav(b) ? 'Remover dos favoritos' : 'Fixar nos favoritos', onClick: () => toggleFav(b) },
+                  { icon: Pencil, label: t('common.edit'), onClick: () => setForm(b) },
+                  { icon: Download, label: t('bots.export'), onClick: () => exportBot(b) },
+                  !b.isDefault && { icon: Trash2, label: t('common.remove'), danger: true, onClick: () => removeBot(b) },
+                ] })}
+                swipe={[
+                  { icon: Pencil, label: t('common.edit'), kind: 'accent', onClick: () => setForm(b) },
+                  !b.isDefault && { icon: Trash2, label: t('common.remove'), kind: 'danger', onClick: () => removeBot(b) },
+                ].filter(Boolean)} />
+            ))}
+          </ListGroup>
+        ))}
+        {bots.data && !groups.length && noResults}
         {detailSheet}
         {modals}
       </div>
     );
   }
 
+  const card = (b) => (
+    <article key={b.id} className={'bot-card bots-card' + (layout === 'list' ? ' list' : '')} data-bot={b.id}>
+      <div className="bots-card-top">
+        <span className="bots-av-wrap"><BotAvatar bot={b} size={layout === 'list' ? 36 : 40} />{runningBots.has(b.id) && <i className="bots-live" aria-label="em execução" />}</span>
+        <button type="button" className="bots-card-name" onClick={() => openDetail(b.id)} title={'Abrir ficha de ' + b.name}>
+          <span className="row" style={{ gap: 6 }}><b className="ellipsis">{b.name}</b>{b.isDefault && <span className="hj-pill sm">{t('bots.default')}</span>}{b.avatarGenerating && <Badge kind="warn"><span className="spin" /> {t('bots.avatarGenerating')}</Badge>}</span>
+          <span className="muted small">{b.chats || 0} conversas</span>
+        </button>
+        <StarBtn on={isFav(b)} name={b.name} onToggle={() => toggleFav(b)} />
+      </div>
+      <p className="bots-card-desc muted small">{b.description || t('bots.noDescription')}</p>
+      <div className="bots-card-chips">
+        <span className="hj-pill sm">{provLabel(b) || t('bots.inheritModel')}</span>
+        {botAutoChip(b) && <span className="hj-pill sm" title="Override do /auto neste bot">{botAutoChip(b)}</span>}
+        {runningBots.has(b.id) && <span className="hj-live"><i aria-hidden />Ativo</span>}
+      </div>
+      <div className="bots-card-acts">
+        <Btn icon={MessageSquare} className="small" disabled={busy === 'chat' + b.id} onClick={() => chatWith(b)}>{t('bots.chat')}</Btn>
+        <span className="grow" />
+        <button type="button" className="ghost small press" onClick={() => openDetail(b.id)}>Detalhes</button>
+      </div>
+    </article>
+  );
+
   return (
-    <div className="page">
+    <div className="page page-wide bots-page">
       <ErrorBox error={bots.error} onRetry={() => bots.reload()} />
-      <p className="muted page-intro">{t('bots.intro')}</p>
-      <Card title={t('bots.title', { n: bots.data?.length || 0 })} icon={Bot} actions={
-        <div className="row wrap">
-          <Btn icon={Sparkles} className="ghost small" onClick={() => setTplOpen(true)}>{t('bots.templates')}</Btn>
-          <Btn icon={Upload} className="ghost small" onClick={() => setImpOpen(true)}>{t('bots.import')}</Btn>
-          <Btn icon={Plus} className="small" onClick={() => setForm({})}>{t('bots.new')}</Btn>
+      <header className="pg-head bots-head">
+        <h2>Bots <span className="hj-pill">{botList.length}</span></h2>
+        {searchBox}
+        <span className="grow" />
+        <div className="seg" role="group" aria-label="Layout">
+          <button type="button" className={layout === 'grid' ? 'on' : ''} aria-pressed={layout === 'grid'} aria-label="Grade" title="Grade" onClick={() => setLayoutPref('grid')}><LayoutGrid size={14} /></button>
+          <button type="button" className={layout === 'list' ? 'on' : ''} aria-pressed={layout === 'list'} aria-label="Lista compacta" title="Lista compacta" onClick={() => setLayoutPref('list')}><List size={14} /></button>
         </div>
-      }>
-        <div className="bot-grid">
-          {(bots.data || []).map((b) => (
-            <div key={b.id} className="bot-card">
-              <div className="row">
-                <BotAvatar bot={b} size={44} />
-                <div className="grow">
-                  <div className="row wrap"><b>{b.name}</b>{b.isDefault && <Badge>{t('bots.default')}</Badge>}{b.avatarGenerating && <Badge kind="warn"><span className="spin" /> {t('bots.avatarGenerating')}</Badge>}</div>
-                  <div className="muted small ellipsis-2">{b.description || t('bots.noDescription')}</div>
-                </div>
+        <Btn icon={Sparkles} className="ghost small" onClick={() => setTplOpen(true)}>{t('bots.templates')}</Btn>
+        <Btn icon={Upload} className="ghost small" onClick={() => setImpOpen(true)}>{t('bots.import')}</Btn>
+        <Btn icon={Plus} className="small" onClick={() => setForm({})}>{t('bots.new')}</Btn>
+      </header>
+      {teamChips}
+      {showFavs && (
+        <section className="bots-favs" aria-label="Favoritos e mais usados">
+          <div className="bots-sec-h"><Star size={15} fill="currentColor" /><h3>Favoritos e mais usados</h3><span className="muted small">Fixe qualquer bot na estrela</span></div>
+          <div className="bots-fav-strip">
+            {favStrip.map((b) => (
+              <div key={b.id} className="bots-fav">
+                <button type="button" className="bots-fav-main" onClick={() => openDetail(b.id)} title={'Abrir ficha de ' + b.name}>
+                  <BotAvatar bot={b} size={34} />
+                  <span className="bots-min"><b className="ellipsis">{b.name}</b><span className="muted small">{b.chats || 0} chats</span></span>
+                </button>
+                <button type="button" className="ghost small icon press" aria-label={'Conversar com ' + b.name} title="Conversar" disabled={busy === 'chat' + b.id} onClick={() => chatWith(b)}><MessageSquare size={16} /></button>
               </div>
-              <div className="row wrap bot-badges">
-                {provLabel(b) ? <span className="chip">{provLabel(b)}</span> : <span className="chip">{t('bots.inheritModel')}</span>}
-                <span className="chip">{b.memory === 'own' ? t('bots.memOwnShort', { n: b.memorySize }) : t('bots.memSharedShort')}</span>
-                {b.approvalMode && b.approvalMode !== 'auto' && <span className="chip">{t('bots.app.' + b.approvalMode)}</span>}
-                {Array.isArray(b.mcp) && <span className="chip">{t('bots.mcpCount', { n: b.mcp.length })}</span>}
-                {botAutoChip(b) && <span className="chip auto-chip" title="Override do /auto neste bot">{botAutoChip(b)}</span>}
-                {b.instructions ? <span className="chip">{t('bots.hasInstructions')}</span> : null}
-                <span className="chip">{t('bots.stats', { c: b.chats, r: b.routines })}</span>
-              </div>
-              <div className="row bot-actions">
-                <Btn icon={MessageSquare} className="small" disabled={busy === 'chat' + b.id} onClick={() => chatWith(b)}>{t('bots.chat')}</Btn>
-                <span className="grow" />
-                <IconButton icon={Download} label={t('bots.export')} disabled={busy === 'exp' + b.id} onClick={() => exportBot(b)} />
-                <IconButton icon={Pencil} label={t('common.edit')} onClick={() => setForm(b)} />
-                {b.memory === 'own' && <IconButton icon={Brain} label={t('bots.memory')} onClick={() => setMemory(b)} />}
-                <IconButton icon={History} label={t('bots.history')} disabled={!b.history?.length} onClick={() => setHistory(b)} />
-                {!b.isDefault && <IconButton icon={Trash2} className="ghost danger-text" label={t('common.remove')}
-                  onClick={async () => (await confirm(t('bots.removeConfirm', { n: b.name }))) && run('d' + b.id, () => bridge.deleteBot(b.id), t('common.removed')).then(() => bots.reload(true))} />}
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
+            ))}
+          </div>
+        </section>
+      )}
+      {!bots.data && bots.loading && <Skeleton rows={4} />}
+      {groups.map(([tm, items]) => (
+        <section key={tm} className="bots-team" aria-label={tm}>
+          <div className="bots-sec-h"><h3>{tm}</h3><span className="hj-pill">{items.length}</span></div>
+          <div className={layout === 'list' ? 'bots-list' : 'bots-grid'}>{items.map(card)}</div>
+        </section>
+      ))}
+      {bots.data && !groups.length && noResults}
       {detailSheet}
       {modals}
     </div>

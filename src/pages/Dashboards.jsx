@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { LayoutTemplate, Code, Copy, Database, ExternalLink, FileCode2, Globe, History, Lock, Maximize2, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Save, Sparkles, Trash2 } from 'lucide-react';
-import { bridge } from '../api.js';
+import { useEffect, useRef, useState } from 'react';
+import { LayoutTemplate, Code, Copy, Database, ExternalLink, FileCode2, Globe, History, Lock, Monitor, MoreHorizontal, Plus, RefreshCw, RotateCcw, Save, Search, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
+import { api, bridge } from '../api.js';
 import { useT } from '../i18n.jsx';
-import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
+import { Badge, Btn, ErrorBox, Field, IconButton, Modal, Sheet, Skeleton, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
+import { AddButton, HeaderActions, ListGroup, ListRow, openContextMenu, useIsMobile } from '../native.jsx';
 import { docLink } from '../viewer.jsx';
 import TemplateGallery from './PageTemplates.jsx';
 import { BotSelect } from './Bots.jsx';
@@ -164,36 +165,6 @@ function PageForm({ initial, bots, onClose, onSaved }) {
   );
 }
 
-function PageViewer({ page, onClose, onEdit }) {
-  const t = useT();
-  const toast = useToast();
-  const [rev, setRev] = useState(0);
-  const pubUrl = publicUrlOf(page);
-  const rawUrl = bridge.pageRawUrl(page.id) + '?v=' + (page.updated || '') + '-' + rev;
-  return (
-    <Modal title={page.title} onClose={onClose} wide>
-      <div className="stack">
-        {page.description && <p className="muted small" style={{ margin: 0 }}>{page.description}</p>}
-        <div className="row wrap">
-          <Badge kind={page.public ? 'ok' : 'muted'}>{page.public ? t('pg.publicBadge') : t('pg.privateBadge')}</Badge>
-          <Badge>{t('pg.revs', { n: page.revisions || 1 })}</Badge>
-          {page.botName && <span className="chip">{page.botName}</span>}
-          <span className="grow" />
-          <IconButton icon={RefreshCw} label="Reload" onClick={() => setRev((n) => n + 1)} />
-          <Btn icon={Pencil} className="ghost small" onClick={() => { onClose(); onEdit(page); }}>{t('common.edit')}</Btn>
-          <a className="btn ghost small" {...docLink(rawUrl, page.title, 'text/html')}><ExternalLink size={14} /> {t('pg.full')}</a>
-          {pubUrl && (
-            <Btn icon={Copy} className="small" onClick={() => { navigator.clipboard.writeText(pubUrl); toast(t('common.copied')); }}>{t('pg.copyLink')}</Btn>
-          )}
-        </div>
-        <div className="page-frame-wrap">
-          <iframe key={rawUrl} src={rawUrl} title={page.title} className="page-frame" sandbox="allow-scripts allow-forms allow-popups" />
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 function PageHistoryModal({ page, onClose, onRestored }) {
   const t = useT();
   const f = useFmt();
@@ -227,22 +198,130 @@ function hashPageId() {
   try { return decodeURIComponent(m[1]); } catch { return m[1]; }
 }
 
+const PG_FILTERS = [['all', 'Todas'], ['mini', 'Mini-Apps'], ['pub', 'Públicas']];
+
+function PageIcon({ p, size = 15 }) {
+  return <span className={'pg-ic' + (p.hasData ? ' mini' : '')}>{p.hasData ? <Sparkles size={size} /> : <FileCode2 size={size} />}</span>;
+}
+
+// Barra de ações de uma página — mesmo conjunto no desktop (prévia) e no mobile (sheet).
+function PageActions({ p, mobile, busy, onData, onEdit, onHistory, onTogglePublic, onDelete, onCopy }) {
+  const t = useT();
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef(null);
+  useEffect(() => {
+    if (!menu) return undefined;
+    const close = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !menuRef.current?.contains(e.target)) setMenu(false); };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, [menu]);
+  const pubUrl = publicUrlOf(p);
+  const tab = <a className={'btn ghost small press' + (mobile ? '' : ' icon')} aria-label="Abrir em nova aba" title="Abrir em nova aba" {...docLink(bridge.pageRawUrl(p.id), p.title, 'text/html')}><ExternalLink size={15} />{mobile && ' Nova aba'}</a>;
+  if (mobile) {
+    return (
+      <div className="pg-m-actbar">
+        {pubUrl && <Btn icon={Copy} className="small" onClick={onCopy}>Copiar link</Btn>}
+        <Btn icon={Database} className="ghost small" onClick={onData}>Dados</Btn>
+        <Btn icon={Code} className="ghost small" onClick={onEdit}>Editar</Btn>
+        <Btn icon={p.public ? Lock : Globe} className="ghost small" disabled={busy === 'pub' + p.id} onClick={onTogglePublic}>{p.public ? 'Tornar privada' : 'Publicar'}</Btn>
+        {tab}
+        <Btn icon={History} className="ghost small" disabled={!p.history?.length && !p.revisions} onClick={onHistory}>Histórico</Btn>
+        <Btn icon={Trash2} className="ghost small danger-text" onClick={onDelete}>{t('common.remove')}</Btn>
+      </div>
+    );
+  }
+  return (
+    <div className="pg-prev-acts">
+      <Btn icon={Database} className="ghost small" onClick={onData}>Dados</Btn>
+      <Btn icon={Code} className="ghost small" onClick={onEdit}>Editar</Btn>
+      {pubUrl
+        ? <Btn icon={Copy} className="small" onClick={onCopy}>Link</Btn>
+        : <Btn icon={Globe} className="ghost small" disabled={busy === 'pub' + p.id} onClick={onTogglePublic}>Publicar</Btn>}
+      {tab}
+      <span className="pg-more-wrap" ref={menuRef}>
+        <IconButton icon={MoreHorizontal} label={t('pg.more')} onClick={() => setMenu((v) => !v)} />
+        {menu && (
+          <div className="pg-more-menu pg-more-down">
+            <button type="button" className="pg-menu-item" disabled={busy === 'pub' + p.id} onClick={() => { setMenu(false); onTogglePublic(); }}>
+              {p.public ? <Lock size={14} /> : <Globe size={14} />}<span>{p.public ? 'Tornar privada' : 'Tornar pública'}</span>
+            </button>
+            <button type="button" className="pg-menu-item" onClick={() => { setMenu(false); onHistory(); }}>
+              <History size={14} /><span>Histórico</span>
+            </button>
+            <button type="button" className="pg-menu-item danger-text" onClick={() => { setMenu(false); onDelete(); }}>
+              <Trash2 size={14} /><span>{t('common.remove')}</span>
+            </button>
+          </div>
+        )}
+      </span>
+    </div>
+  );
+}
+
+// Prévia sandbox: o HTML vem de /api/page-preview/ID com o PageData trocado por postMessage (ver server.js);
+// aqui o pai atende só GET/PUT/PATCH em /pages/<id>/data da própria página.
+function PreviewFrame({ p, narrow, rev, onData }) {
+  const ref = useRef(null);
+  const onDataRef = useRef(onData);
+  onDataRef.current = onData;
+  const src = '/api/page-preview/' + encodeURIComponent(p.id) + '?v=' + encodeURIComponent(p.updated || '') + '-' + rev;
+  useEffect(() => {
+    const path = '/bridge/pages/' + encodeURIComponent(p.id) + '/data';
+    const on = async (e) => {
+      const win = ref.current?.contentWindow;
+      const d = e.data;
+      if (!win || e.source !== win || !d || d.type !== 'pagedata-req') return;
+      const reply = (o) => win.postMessage({ type: 'pagedata-res', rid: d.rid, ...o }, '*');
+      const m = String(d.method || '').toUpperCase();
+      try {
+        if (!['GET', 'PUT', 'PATCH'].includes(m)) throw new Error('método inválido');
+        const data = m === 'GET' ? await api('GET', path, undefined, {}) : await api(m, path, d.body && typeof d.body === 'object' ? d.body : {});
+        reply({ ok: true, data });
+        if (m !== 'GET') onDataRef.current?.();
+      } catch (err) { reply({ ok: false, error: err.message, status: err.status || 0 }); }
+    };
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, [p.id]);
+  return (
+    <div className={'pg-canvas' + (narrow ? ' narrow' : '')}>
+      <iframe ref={ref} key={src} src={src} title={'Prévia: ' + p.title} className="page-frame" sandbox="allow-scripts allow-forms allow-popups" />
+    </div>
+  );
+}
+
 export default function Dashboards() {
   const t = useT();
   const f = useFmt();
   const toast = useToast();
   const confirm = useConfirm();
+  const mobile = useIsMobile();
   const pages = useLoad(() => bridge.pages(), [], { interval: 20000, cacheKey: '/bridge/pages' });
   const bots = useLoad(() => bridge.bots(), [], { cacheKey: '/bridge/bots' });
-  const [viewer, setViewer] = useState(null);
   const [form, setForm] = useState(null);
   const [history, setHistory] = useState(null);
-  const [openMenu, setOpenMenu] = useState(null);
   const [dataModal, setDataModal] = useState(null);
   const [gallery, setGallery] = useState(false);
   const [busy, run] = useAction();
+  const [q, setQ] = useState('');
+  const [flt, setFlt] = useState('all');
+  const [selId, setSelId] = useState('');
+  const [sheetId, setSheetId] = useState('');
+  const [narrow, setNarrow] = useState(false);
+  const [rev, setRev] = useState(0);
+  const all = Array.isArray(pages.data) ? pages.data : [];
+  const ql = q.trim().toLowerCase();
+  const list = all.filter((p) => {
+    if (flt === 'mini' && !p.hasData) return false;
+    if (flt === 'pub' && !p.public) return false;
+    if (ql && !`${p.title} ${p.description || ''} ${p.botName || ''} ${p.bot || ''} ${p.id}`.toLowerCase().includes(ql)) return false;
+    return true;
+  });
+  const sel = list.find((p) => p.id === selId) || list[0] || null;
+  const sheetPage = all.find((p) => p.id === sheetId) || null;
 
-  // Deep link: #/dashboards/ID (ou #/pages/ID, normalizado no App) abre a Página direto no visualizador.
+  // Deep link: #/dashboards/ID (ou #/pages/ID, normalizado no App) abre a Página direto na prévia.
   const [linkedId, setLinkedId] = useState(hashPageId);
   useEffect(() => {
     const onHash = () => setLinkedId(hashPageId());
@@ -252,106 +331,171 @@ export default function Dashboards() {
   useEffect(() => {
     if (!linkedId || !pages.data) return;
     const found = pages.data.find((p) => p.id === linkedId);
-    if (found) setViewer(found);
-    else toast(t('pg.notFound'), 'err');
+    if (found) {
+      setQ(''); setFlt('all'); setSelId(found.id);
+      if (mobile) setSheetId(found.id);
+    } else toast(t('pg.notFound'), 'err');
     setLinkedId('');
   }, [linkedId, pages.data]); // eslint-disable-line react-hooks/exhaustive-deps
-  const openViewer = (p) => {
-    setViewer(p);
+  const select = (p) => {
+    setSelId(p.id);
+    if (mobile) setSheetId(p.id);
     const h = '#/dashboards/' + encodeURIComponent(p.id);
     if (window.location.hash !== h) window.history.replaceState(window.history.state, '', h);
   };
-  const closeViewer = () => {
-    setViewer(null);
+  const closeSheet = () => {
+    setSheetId('');
     if (hashPageId()) window.history.replaceState(window.history.state, '', '#/dashboards');
   };
+  const reload = () => pages.reload(true);
+  const actionsFor = (p) => ({
+    busy,
+    onData: () => setDataModal(p),
+    onEdit: () => setForm(p),
+    onHistory: () => setHistory(p),
+    onCopy: () => { navigator.clipboard?.writeText(publicUrlOf(p)); toast(t('common.copied')); },
+    onTogglePublic: () => run('pub' + p.id, () => bridge.patchPage(p.id, { public: !p.public }), p.public ? 'Página agora é privada' : 'Página publicada').then(reload),
+    onDelete: async () => {
+      if (await confirm(t('pg.removeConfirm', { n: p.title }))) {
+        const r = await run('d' + p.id, () => bridge.deletePage(p.id), t('common.removed'));
+        if (r !== undefined) { if (sheetId === p.id) closeSheet(); reload(); }
+      }
+    },
+  });
+  const newMini = () => setForm({ title: 'Lista Interativa', description: 'Mini-App com estado persistente via window.PageData', html: MINI_APP_HTML });
+  const modals = (
+    <>
+      {form && <PageForm initial={form} bots={bots.data} onClose={() => setForm(null)} onSaved={(r) => { reload(); setRev((n) => n + 1); if (r?.id) setSelId(r.id); }} />}
+      {gallery && <TemplateGallery bots={bots.data || []} onClose={() => setGallery(false)} onCreated={reload} />}
+      {history && <PageHistoryModal page={history} onClose={() => setHistory(null)} onRestored={() => { reload(); setRev((n) => n + 1); }} />}
+      {dataModal && <PageDataModal page={dataModal} onClose={() => setDataModal(null)} onSaved={() => { reload(); setRev((n) => n + 1); }} />}
+    </>
+  );
+  const search = (
+    <label className="pg-search">
+      <Search size={15} />
+      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar páginas e mini-apps…" aria-label="Buscar páginas e mini-apps" />
+      {q && <button type="button" className="ghost small icon press" aria-label="Limpar busca" onClick={() => setQ('')}><X size={14} /></button>}
+    </label>
+  );
+  const chips = (
+    <div className="pg-chips" role="tablist" aria-label="Filtrar páginas">
+      {PG_FILTERS.map(([k, l]) => (
+        <button key={k} type="button" role="tab" aria-selected={flt === k} className={'pg-chip press' + (flt === k ? ' on' : '')} onClick={() => setFlt(k)}>
+          {l}{k === 'all' ? ` (${all.length})` : ''}
+        </button>
+      ))}
+    </div>
+  );
+  const emptyList = pages.data && (
+    <div className="pg-empty">
+      <b>{all.length ? 'Nenhuma página encontrada' : t('pg.none')}</b>
+      {all.length > 0 && <button type="button" className="ghost small press" onClick={() => { setQ(''); setFlt('all'); }}>Limpar filtro</button>}
+    </div>
+  );
+
+  if (mobile) {
+    return (
+      <div className="page page-list pg-mobile">
+        <HeaderActions>
+          <AddButton label={t('pg.new')} items={[
+            { icon: Plus, label: t('pg.new'), onClick: () => setForm({}) },
+            { icon: Sparkles, label: 'Novo Mini-App', onClick: newMini },
+            { icon: LayoutTemplate, label: 'Modelos', onClick: () => setGallery(true) },
+          ]} />
+        </HeaderActions>
+        <ErrorBox error={pages.error} onRetry={() => pages.reload()} />
+        <div className="pg-m-top">{search}{chips}</div>
+        {!pages.data && pages.loading && <Skeleton rows={4} />}
+        {list.length > 0 ? (
+          <ListGroup>
+            {list.map((p) => (
+              <ListRow key={p.id} leading={<PageIcon p={p} size={17} />} title={p.title}
+                badges={p.hasData ? <Badge kind="ok">App</Badge> : null}
+                subtitle={[p.botName || p.bot, f.ago(p.updated), p.public ? t('pg.publicBadge') : t('pg.privateBadge')].filter(Boolean).join(' · ')}
+                onOpen={() => select(p)}
+                onLongPress={(rect) => { const a = actionsFor(p); openContextMenu({ rect, title: p.title, items: [
+                  { icon: Database, label: 'Dados', onClick: a.onData },
+                  { icon: Code, label: t('common.edit'), onClick: a.onEdit },
+                  { icon: p.public ? Lock : Globe, label: p.public ? 'Tornar privada' : 'Publicar', onClick: a.onTogglePublic },
+                  { icon: Trash2, label: t('common.remove'), danger: true, onClick: a.onDelete },
+                ] }); }} />
+            ))}
+          </ListGroup>
+        ) : emptyList}
+        {sheetPage && (
+          <Sheet title={sheetPage.title} onClose={closeSheet}>
+            <div className="pg-m-sheet">
+              <div className="pg-meta muted small">
+                {[sheetPage.botName || sheetPage.bot, t('pg.revs', { n: sheetPage.revisions || 1 }), f.ago(sheetPage.updated), sheetPage.public ? t('pg.publicBadge') : t('pg.privateBadge')].filter(Boolean).join(' · ')}
+              </div>
+              {sheetPage.description && <p className="small" style={{ margin: 0 }}>{sheetPage.description}</p>}
+              <div className="pg-m-frame"><PreviewFrame p={sheetPage} rev={rev} /></div>
+              <PageActions p={sheetPage} mobile {...actionsFor(sheetPage)} />
+            </div>
+          </Sheet>
+        )}
+        {modals}
+      </div>
+    );
+  }
 
   return (
-    <div className="page">
+    <div className="page page-wide pg-page">
       <ErrorBox error={pages.error} onRetry={() => pages.reload()} />
-      <p className="muted page-intro">{t('pg.intro')}</p>
-      <Card title={t('pg.title', { n: pages.data?.length || 0 })} icon={FileCode2}
-        actions={<div className="row wrap" style={{ gap: 6 }}>
-          <Btn icon={LayoutTemplate} className="ghost small" onClick={() => setGallery(true)}>Modelos</Btn>
-          <Btn icon={Sparkles} className="ghost small" onClick={() => setForm({ title: 'Lista Interativa', description: 'Mini-App com estado persistente via window.PageData', html: MINI_APP_HTML })}>Novo Mini-App</Btn>
-          <Btn icon={Plus} className="small" onClick={() => setForm({})}>{t('pg.new')}</Btn>
-        </div>}>
-        {pages.data && !pages.data.length && <p className="muted">{t('pg.none')}</p>}
-        <div className="bot-grid">
-          {(pages.data || []).map((p) => {
-            const pubUrl = publicUrlOf(p);
-            return (
-              <div key={p.id} className="bot-card">
-                <div className="row">
-                  <span className="row-ic ic-dashboards" style={{ width: 38, height: 38, borderRadius: 11 }}><FileCode2 size={19} /></span>
-                  <div className="grow">
-                    <div className="row wrap">
-                      <b>{p.title}</b>
-                      <Badge kind={p.public ? 'ok' : 'muted'}>{p.public ? t('pg.publicBadge') : t('pg.privateBadge')}</Badge>
-                      {p.hasData && <Badge kind="ok">Mini-App</Badge>}
-                      <Badge>{t('pg.revs', { n: p.revisions || 1 })}</Badge>
-                    </div>
-                    <div className="muted small ellipsis-2">{p.description || ('/' + p.id)}</div>
-                  </div>
-                </div>
-                <div className="row wrap bot-badges">
-                  <span className="chip mono">{p.id}</span>
-                  {p.botName && <span className="chip">{p.botName}</span>}
-                  <span className="chip">{f.ago(p.updated)}</span>
-                  <span className="chip">{Math.max(1, Math.round((p.size || 0) / 1024))} KB</span>
-                </div>
-                {pubUrl && (
-                  <div className="row hook-url" style={{ paddingLeft: 0 }}>
-                    <Globe size={14} className="muted" />
-                    <code className="grow ellipsis">{pubUrl}</code>
-                    <IconButton icon={Copy} size={14} label={t('pg.copyLink')} onClick={() => { navigator.clipboard.writeText(pubUrl); toast(t('common.copied')); }} />
-                  </div>
-                )}
-                <div className="row bot-actions" style={{ position: 'relative' }}>
-                  <Btn icon={Maximize2} className="small" onClick={() => openViewer(p)}>{t('pg.open')}</Btn>
+      <header className="pg-head">
+        <h2>Páginas e Mini-Apps <span className="hj-pill">{all.length}</span></h2>
+        <span className="grow" />
+        <Btn icon={LayoutTemplate} className="ghost small" onClick={() => setGallery(true)}>Modelos</Btn>
+        <Btn icon={Sparkles} className="ghost small" onClick={newMini}>Novo Mini-App</Btn>
+        <Btn icon={Plus} className="small" onClick={() => setForm({})}>{t('pg.new')}</Btn>
+      </header>
+      <div className="pg-split">
+        <aside className="pg-list" aria-label="Lista de páginas">
+          <div className="pg-list-top">{search}{chips}</div>
+          <div className="pg-items">
+            {!pages.data && pages.loading && <Skeleton rows={5} />}
+            {list.map((p) => (
+              <button key={p.id} type="button" className={'pg-item press' + (sel?.id === p.id ? ' on' : '')} aria-current={sel?.id === p.id ? 'true' : undefined} onClick={() => select(p)}>
+                <span className="pg-item-h"><PageIcon p={p} /><b className="ellipsis">{p.title}</b></span>
+                <span className="pg-item-desc ellipsis">{p.description || '/' + p.id}</span>
+                <span className="pg-item-meta">
+                  <Badge kind={p.public ? 'ok' : 'muted'}>{p.public ? t('pg.publicBadge') : t('pg.privateBadge')}</Badge>
+                  {p.hasData && <Badge kind="accent">Mini-App</Badge>}
                   <span className="grow" />
-                  <IconButton icon={MoreHorizontal} label={t('pg.more')} onClick={() => setOpenMenu(openMenu === p.id ? null : p.id)} />
-                  {openMenu === p.id && (
-                    <div className="pg-more-menu">
-                      <a className="pg-menu-item" {...docLink(bridge.pageRawUrl(p.id), p.title, 'text/html')} onClick={() => setOpenMenu(null)}>
-                        <ExternalLink size={14} /><span>{t('pg.full')}</span>
-                      </a>
-                      <button type="button" className="pg-menu-item" disabled={busy === 'pub' + p.id}
-                        onClick={() => { setOpenMenu(null); run('pub' + p.id, () => bridge.patchPage(p.id, { public: !p.public }), t('pg.saved')).then(() => pages.reload(true)); }}>
-                        {p.public ? <Globe size={14} /> : <Lock size={14} />}
-                        <span>{t('pg.public')}</span>
-                      </button>
-                      <button type="button" className="pg-menu-item" onClick={() => { setOpenMenu(null); setDataModal(p); }}>
-                        <Database size={14} /><span>Dados do Mini-App</span>
-                      </button>
-                      <button type="button" className="pg-menu-item" onClick={() => { setOpenMenu(null); setForm(p); }}>
-                        <Code size={14} /><span>{t('common.edit')}</span>
-                      </button>
-                      <button type="button" className="pg-menu-item" disabled={!p.history?.length} onClick={() => { setOpenMenu(null); setHistory(p); }}>
-                        <History size={14} /><span>{t('bots.history')}</span>
-                      </button>
-                      <button type="button" className="pg-menu-item danger-text"
-                        onClick={async () => {
-                          setOpenMenu(null);
-                          if (await confirm(t('pg.removeConfirm', { n: p.title }))) {
-                            run('d' + p.id, () => bridge.deletePage(p.id), t('common.removed')).then(() => pages.reload(true));
-                          }
-                        }}>
-                        <Trash2 size={14} /><span>{t('common.remove')}</span>
-                      </button>
-                    </div>
-                  )}
+                  <span className="muted">{f.ago(p.updated)}</span>
+                </span>
+              </button>
+            ))}
+            {!list.length && emptyList}
+          </div>
+        </aside>
+        <section className="pg-prev" aria-label="Prévia rápida">
+          {sel ? (
+            <>
+              <div className="pg-prev-bar">
+                <div className="grow pg-min">
+                  <div className="pg-prev-title"><b className="ellipsis">{sel.title}</b><span className="hj-pill">{t('pg.revs', { n: sel.revisions || 1 })}</span></div>
+                  <div className="muted small mono ellipsis">/p/{sel.id} · {sel.botName || sel.bot} · {Math.max(1, Math.round((sel.size || 0) / 1024))} KB</div>
                 </div>
+                <div className="seg" role="group" aria-label="Largura da prévia">
+                  <button type="button" className={!narrow ? 'on' : ''} aria-pressed={!narrow} title="Prévia Desktop" aria-label="Prévia Desktop" onClick={() => setNarrow(false)}><Monitor size={14} /></button>
+                  <button type="button" className={narrow ? 'on' : ''} aria-pressed={narrow} title="Prévia Mobile 390px" aria-label="Prévia Mobile 390px" onClick={() => setNarrow(true)}><Smartphone size={14} /></button>
+                </div>
+                <PageActions p={sel} {...actionsFor(sel)} />
               </div>
-            );
-          })}
-        </div>
-      </Card>
-      {viewer && <PageViewer page={viewer} onClose={closeViewer} onEdit={(p) => setForm(p)} />}
-      {form && <PageForm initial={form} bots={bots.data} onClose={() => setForm(null)} onSaved={() => pages.reload(true)} />}
-      {gallery && <TemplateGallery bots={bots.data || []} onClose={() => setGallery(false)} onCreated={() => pages.reload(true)} />}
-      {history && <PageHistoryModal page={history} onClose={() => setHistory(null)} onRestored={() => pages.reload(true)} />}
-      {dataModal && <PageDataModal page={dataModal} onClose={() => setDataModal(null)} onSaved={() => pages.reload(true)} />}
+              <div className="pg-prev-stage">
+                <div className="pg-prev-chrome"><span className="hj-live"><i aria-hidden />Prévia ao vivo</span><span className="muted small grow">{narrow ? '390px (Mobile)' : 'Desktop'}</span>
+                  <IconButton icon={RefreshCw} label="Recarregar prévia" onClick={() => setRev((n) => n + 1)} /></div>
+                <PreviewFrame p={sel} narrow={narrow} rev={rev} />
+              </div>
+            </>
+          ) : (
+            <div className="pg-empty big"><FileCode2 size={22} /><b>{all.length ? 'Selecione uma página' : t('pg.none')}</b></div>
+          )}
+        </section>
+      </div>
+      {modals}
     </div>
   );
 }
