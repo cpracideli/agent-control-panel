@@ -1,0 +1,48 @@
+// Deep links por aba: #/board/ID, #/bots/ID, #/skills/SLUG, #/memory/<tab>/<item>...
+// O App troca de aba via hashchange ou via evento acp:navigate (que usa replaceState e NÃO dispara hashchange),
+// então as páginas escutam os dois para abrir o item alvo mesmo já estando montadas.
+import { useEffect, useState } from 'react';
+
+const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+/** Segmentos depois de #/<page>/ (decodificados). [] quando o hash é de outra aba ou não tem item. */
+export function hashItemParts(page, raw = typeof window !== 'undefined' ? window.location.hash : '') {
+  const m = /^#\/?([^/?#]+)((?:\/[^?#]*)?)/.exec(String(raw || ''));
+  if (!m || m[1] !== page) return [];
+  return m[2].split('/').filter(Boolean).map(decode);
+}
+
+export const itemHash = (page, ...parts) => '#/' + page + parts.filter(Boolean).map((p) => '/' + encodeURIComponent(p)).join('');
+
+/** Troca o hash sem gerar entrada nova no histórico nem disparar hashchange. */
+export function replaceHash(hash) {
+  if (typeof window === 'undefined' || window.location.hash === hash) return;
+  window.history.replaceState(window.history.state, '', hash);
+}
+
+/**
+ * Retorna [parts, clear]: parts = segmentos do item pedido no hash da aba `page` (ou null quando nada foi pedido).
+ * Cada navegação nova gera um array novo, então dá para reagir mesmo pedindo o mesmo item duas vezes.
+ * clear() consome o pedido (a página chama depois de abrir o item).
+ */
+export function useHashItem(page) {
+  const [req, setReq] = useState(() => {
+    const p = hashItemParts(page);
+    return p.length ? p : null;
+  });
+  useEffect(() => {
+    const sync = (raw) => {
+      const p = hashItemParts(page, raw);
+      if (p.length) setReq(p);
+    };
+    const onHash = () => sync(window.location.hash);
+    const onNav = (e) => { if (e?.detail?.hash) sync(String(e.detail.hash)); };
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('acp:navigate', onNav);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('acp:navigate', onNav);
+    };
+  }, [page]);
+  return [req, () => setReq(null)];
+}

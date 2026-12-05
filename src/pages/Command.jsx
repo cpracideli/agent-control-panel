@@ -6,6 +6,7 @@ import { useT } from '../i18n.jsx';
 import { Card, ErrorBox, useFmt, useLoad } from '../ui.jsx';
 import { BotAvatar } from './Bots.jsx';
 import TraceFlow from './TraceFlow.jsx';
+import { itemHash } from '../lib/deepLink.js';
 import { SYS_PROMPT_RE, buildTraceHash, parseTraceHash } from '../lib/traceTree.js';
 
 const sameDay = (iso) => iso && new Date(iso).toDateString() === new Date().toDateString();
@@ -271,7 +272,7 @@ export default function Command() {
         <button type="button" className="stat press" onClick={() => openTab('flow')}>
           <small>{t('cc.running')}</small><b>{running.length}</b>
         </button>
-        <button type="button" className="stat press" onClick={() => { window.location.hash = '#/board'; }}>
+        <button type="button" className="stat press" onClick={() => { window.location.hash = '#/inbox'; }}>
           <small>{t('cc.pending')}</small><b>{pending.length}</b>
         </button>
         <button type="button" className="stat press" onClick={() => document.getElementById('cc-timeline')?.scrollIntoView({ behavior: 'smooth' })}>
@@ -303,7 +304,8 @@ export default function Command() {
                   type="button"
                   className="cc-idle-chip press"
                   style={{ '--bot': botColor }}
-                  onClick={() => { window.location.hash = '#/bots'; }}
+                  title={`Abrir ${b.name}`}
+                  onClick={() => { window.location.hash = itemHash('bots', b.id); }}
                 >
                   <span className="cc-avatar sm"><BotAvatar bot={b} size={24} /></span>
                   <span className="ellipsis small"><b>{b.name}</b></span>
