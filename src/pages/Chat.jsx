@@ -2521,7 +2521,7 @@ export default function Chat({ openMore, me }) {
     const es = new EventSource(bridge.eventsUrl(current));
     es.onmessage = (e) => {
       const ev = JSON.parse(e.data);
-      if (ev.type === 'hello') { load(); setLive(ev.running ? { started: ev.running.started, texts: [], tools: [], delegations: [], prompts: ev.prompt ? [ev.prompt] : [] } : null); }
+      if (ev.type === 'hello') { load(); setLive(ev.running ? { started: ev.running.started, texts: [], tools: [], delegations: [], prompts: ev.prompt ? [ev.prompt] : [], phase: 'thinking' } : null); }
       else if (ev.type === 'message') {
         setMessages((ms) => (ms.some((m) => m.id === ev.message.id) ? ms : [...ms, ev.message]));
         const sp = speakRef.current;
@@ -2556,11 +2556,11 @@ export default function Chat({ openMore, me }) {
           return { ...m, ...p };
         }));
       }
-      else if (ev.type === 'start') { setLive({ started: Date.now(), texts: [], tools: [], delegations: [], prompts: [], provider: ev.provider, bot: ev.bot }); setQueuedAhead((q) => Math.max(0, q - 1)); chatTracesL.reload(true); notifyNav(); }
+      else if (ev.type === 'start') { setLive({ started: Date.now(), texts: [], tools: [], delegations: [], prompts: [], provider: ev.provider, bot: ev.bot, phase: 'thinking' }); setQueuedAhead((q) => Math.max(0, q - 1)); chatTracesL.reload(true); notifyNav(); }
       else if (ev.type === 'init') setLive((l) => l && { ...l, model: ev.model, mcp: ev.mcp });
-      else if (ev.type === 'text') setLive((l) => l && { ...l, texts: [...l.texts, ev.text] });
-      else if (ev.type === 'tool') setLive((l) => l && { ...l, tools: [...l.tools, { id: ev.id, name: ev.name, input: ev.input, t0: Date.now() }] });
-      else if (ev.type === 'tool_result') setLive((l) => l && { ...l, tools: l.tools.map((x) => (x.id === ev.id ? { ...x, result: ev.text, isError: ev.isError, ms: x.t0 ? Date.now() - x.t0 : undefined } : x)) });
+      else if (ev.type === 'text') setLive((l) => l && { ...l, texts: [...l.texts, ev.text], phase: 'writing' });
+      else if (ev.type === 'tool') setLive((l) => l && { ...l, tools: [...l.tools, { id: ev.id, name: ev.name, input: ev.input, t0: Date.now() }], phase: 'thinking' });
+      else if (ev.type === 'tool_result') setLive((l) => l && { ...l, tools: l.tools.map((x) => (x.id === ev.id ? { ...x, result: ev.text, isError: ev.isError, ms: x.t0 ? Date.now() - x.t0 : undefined } : x)), phase: 'thinking' });
       else if (ev.type === 'delegation') setLive((l) => l && { ...l, delegations: (l.delegations || []).some((d) => d.id === ev.ask.id) ? l.delegations.map((d) => (d.id === ev.ask.id ? ev.ask : d)) : [...(l.delegations || []), ev.ask] });
       else if (ev.type === 'prompt') {
         setLive((l) => l && { ...l, prompts: (l.prompts || []).some((p) => p.id === ev.prompt.id) ? l.prompts.map((p) => (p.id === ev.prompt.id ? ev.prompt : p)) : [...(l.prompts || []), ev.prompt] });
@@ -3436,6 +3436,7 @@ export default function Chat({ openMore, me }) {
         ref={mainRef}
         data-presence-mode={effectivePresenceMode}
         data-bot-state={presence.state}
+        data-video-state={presence.videoState}
         style={presenceBot?.color ? { '--muse-color': presenceBot.color } : undefined}
       >
         <div className="chat-scrim" onClick={() => setShowList(false)} />
@@ -3447,6 +3448,7 @@ export default function Chat({ openMore, me }) {
             <MuseCompactSlot
               bot={presenceBot}
               state={presence.state}
+              videoState={presence.videoState}
               partnerBot={presence.partnerBot}
               mobile={mobile}
               onExpand={() => setPresenceMode('muse')}
@@ -3553,6 +3555,7 @@ export default function Chat({ openMore, me }) {
           <MuseStage
             bot={presenceBot}
             state={presence.state}
+            videoState={presence.videoState}
             partnerBot={presence.partnerBot}
             runningTool={presence.runningTool}
             mobile={mobile}

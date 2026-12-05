@@ -71,6 +71,72 @@ export const patch = (p, b) => api('PATCH', p, b);
 export const put = (p, b) => api('PUT', p, b);
 export const del = (p, b) => api('DELETE', p, b);
 
+export const AVATAR_VIDEO_STATES = ['idle', 'thinking', 'writing', 'delegating'];
+
+export function normalizeAvatarVideoState(state) {
+  if (!state || typeof state !== 'string') return 'idle';
+  const s = state.trim().toLowerCase();
+  if (s === 'idle') return 'idle';
+  if (s === 'thinking' || s === 'running' || s === 'tool' || s === 'working' || s === 'processing' || s === 'loading') {
+    return 'thinking';
+  }
+  if (s === 'writing' || s === 'responding' || s === 'streaming' || s === 'typing' || s === 'speaking') {
+    return 'writing';
+  }
+  if (s === 'delegating' || s === 'handoff' || s === 'consulting' || s === 'asking') {
+    return 'delegating';
+  }
+  return 'idle';
+}
+
+function normalizeAvatarVideoPath(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const v = raw.trim();
+  if (!v) return null;
+  if (v.startsWith('/api/bridge/') || /^https?:\/\//i.test(v)) return v;
+  if (v.startsWith('/bots/')) return '/api/bridge' + v;
+  if (v.startsWith('/admin/')) return '/api/bridge/' + v.slice('/admin/'.length);
+  return null;
+}
+
+export function botAvatarVideoUrls(bot) {
+  const out = {};
+  if (!bot) return out;
+  if (typeof bot === 'string') {
+    const u = normalizeAvatarVideoPath(bot);
+    if (u) out.idle = u;
+    return out;
+  }
+  if (typeof bot !== 'object') return out;
+  const map = bot.avatarVideos && typeof bot.avatarVideos === 'object' ? bot.avatarVideos : null;
+  if (map) {
+    for (const st of AVATAR_VIDEO_STATES) {
+      const u = normalizeAvatarVideoPath(map[st]);
+      if (u) out[st] = u;
+    }
+  }
+  if (!out.idle) {
+    const legacy = normalizeAvatarVideoPath(bot.avatarVideo);
+    if (legacy) out.idle = legacy;
+  }
+  return out;
+}
+
+export function resolveBotAvatarVideo(bot, state = 'idle') {
+  const requestedState = normalizeAvatarVideoState(state);
+  const urls = botAvatarVideoUrls(bot);
+  const stateUrl = urls[requestedState] || null;
+  const idleUrl = urls.idle || null;
+  const url = stateUrl || idleUrl || null;
+  const resolvedState = stateUrl ? requestedState : (idleUrl ? 'idle' : null);
+  const fallbackUrl = idleUrl && idleUrl !== url ? idleUrl : null;
+  return { url, requestedState, resolvedState, fallbackUrl, urls };
+}
+
+export function botAvatarVideoUrl(bot, state = 'idle') {
+  return resolveBotAvatarVideo(bot, state).url;
+}
+
 export const bridge = {
   overview: () => get('/bridge/overview'),
   usage: (days) => get('/bridge/usage' + (days ? '?days=' + days : '')),
@@ -96,16 +162,9 @@ export const bridge = {
   deleteSchedule: (id) => del('/bridge/schedules/' + id),
   scheduleRuns: (id) => get('/bridge/schedules/' + id + '/runs'),
   bots: () => get('/bridge/bots'),
-  botAvatarVideoUrl: (bot) => {
-    const raw = typeof bot === 'string' ? bot : bot?.avatarVideo;
-    if (!raw || typeof raw !== 'string') return null;
-    const v = raw.trim();
-    if (!v) return null;
-    if (v.startsWith('/api/bridge/') || /^https?:\/\//i.test(v)) return v;
-    if (v.startsWith('/bots/')) return '/api/bridge' + v;
-    if (v.startsWith('/admin/')) return '/api/bridge/' + v.slice('/admin/'.length);
-    return null;
-  },
+  botAvatarVideoUrl,
+  botAvatarVideoUrls,
+  resolveBotAvatarVideo,
   botTemplates: () => get('/bridge/bots/templates'),
   botFromTemplate: (templateId, chatId) => post('/bridge/bots/from-template', { templateId, chatId }),
   botExport: (id) => get('/bridge/bots/' + encodeURIComponent(id) + '/export'),

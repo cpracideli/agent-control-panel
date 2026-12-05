@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, Bot, ChevronDown, ChevronUp } from 'lucide-react';
+import { normalizeAvatarVideoState } from '../api.js';
 import BotAnimatedAvatar from './BotAnimatedAvatar.jsx';
 
 export const PRESENCE_MODE_KEY = 'acp_chat_presence_mode';
@@ -36,11 +37,20 @@ export function derivePresenceState({ live, sending, botsById, activeBot }) {
   const botId = live?.bot || activeBot?.id || 'default';
   const runningDeleg = (live?.delegations || []).find((d) => d.status === 'running')
     || detectToolDelegation(live?.tools, botId);
+  const runningTool = live?.tools
+    ? [...live.tools].reverse().find((x) => x.result === undefined)
+    : null;
 
   let state = 'idle';
-  if (runningDeleg) state = 'delegating';
-  else if (live && Array.isArray(live.texts) && live.texts.length > 0) state = 'responding';
-  else if (live || sending) state = 'thinking';
+  if (runningDeleg) {
+    state = 'delegating';
+  } else if (runningTool) {
+    state = 'thinking';
+  } else if (live && Array.isArray(live.texts) && live.texts.length > 0 && live.phase !== 'thinking') {
+    state = 'responding';
+  } else if (live || sending) {
+    state = 'thinking';
+  }
 
   let partnerBot = null;
   if (runningDeleg) {
@@ -52,10 +62,9 @@ export function derivePresenceState({ live, sending, botsById, activeBot }) {
     };
   }
 
-  const runningTool = live?.tools ? [...live.tools].reverse().find((x) => x.result === undefined) : null;
-
   return {
     state,
+    videoState: normalizeAvatarVideoState(state),
     partnerBot,
     runningTool,
     delegation: runningDeleg || null,
@@ -84,6 +93,7 @@ function PartnerMedia({ bot, size = 38, className = '' }) {
 export function MuseStage({
   bot,
   state = 'idle',
+  videoState,
   partnerBot = null,
   runningTool = null,
   mobile = false,
@@ -93,6 +103,7 @@ export function MuseStage({
   const color = bot.color || '#0a84ff';
   const partnerColor = partnerBot?.color || '#30d158';
   const meta = STATE_META[state] || STATE_META.idle;
+  const resolvedVideoState = normalizeAvatarVideoState(videoState || state);
 
   let subtitle = bot.description || meta.fallbackSub;
   if (state === 'delegating' && partnerBot) {
@@ -108,6 +119,8 @@ export function MuseStage({
       className="muse-dock-wrap"
       data-muse-stage="1"
       data-state={state}
+      data-avatar-state={state}
+      data-video-state={resolvedVideoState}
       data-bot={bot.id || 'default'}
       style={{ '--muse-color': color, '--muse-partner-color': partnerColor }}
     >
@@ -117,6 +130,8 @@ export function MuseStage({
             bot={bot}
             size={mobile ? 46 : 58}
             state={state}
+            videoState={resolvedVideoState}
+            preloadStates
             showStatusDot
             ariaLabel={`${bot.name} — ${meta.tag}`}
           />
@@ -169,6 +184,7 @@ export function MuseStage({
 export function MuseCompactSlot({
   bot,
   state = 'idle',
+  videoState,
   partnerBot = null,
   mobile = false,
   onExpand,
@@ -177,12 +193,15 @@ export function MuseCompactSlot({
   const color = bot.color || '#0a84ff';
   const partnerColor = partnerBot?.color || '#30d158';
   const meta = STATE_META[state] || STATE_META.idle;
+  const resolvedVideoState = normalizeAvatarVideoState(videoState || state);
 
   return (
     <div
       className="muse-compact-slot"
       data-muse-compact="1"
       data-state={state}
+      data-avatar-state={state}
+      data-video-state={resolvedVideoState}
       data-bot={bot.id || 'default'}
       style={{ '--muse-color': color, '--muse-partner-color': partnerColor }}
     >
@@ -199,6 +218,8 @@ export function MuseCompactSlot({
             bot={bot}
             size={mobile ? 32 : 34}
             state={state}
+            videoState={resolvedVideoState}
+            preloadStates
             showStatusDot
           />
           {state === 'delegating' && partnerBot && (

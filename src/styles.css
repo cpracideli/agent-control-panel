@@ -4794,11 +4794,33 @@ button.cs-done-chip { display: inline-flex; align-items: center; gap: 5px; min-h
   transition: transform 240ms cubic-bezier(.22, 1, .36, 1), box-shadow 240ms ease;
 }
 .muse-orb-media::after {
-  content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; z-index: 4;
   background: linear-gradient(155deg, rgba(255, 255, 255, .18) 0%, transparent 44%, rgba(0, 0, 0, .14) 100%);
 }
-.muse-orb-video, .muse-orb-img {
+.muse-orb-video, .muse-orb-img, .muse-orb-poster {
   width: 100%; height: 100%; object-fit: cover; display: block;
+}
+.muse-orb-poster {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+}
+.muse-orb-video {
+  position: absolute; inset: 0;
+  opacity: 0;
+  z-index: 1;
+  transition: opacity 200ms ease;
+  will-change: opacity;
+}
+.muse-orb-video.is-exiting {
+  opacity: 1;
+  z-index: 1;
+}
+.muse-orb-video.is-pending {
+  opacity: 0;
+  z-index: 2;
+}
+.muse-orb-video.is-active {
+  opacity: 1;
+  z-index: 2;
 }
 .muse-orb-fallback {
   width: 100%; height: 100%; display: grid; place-items: center;
@@ -4818,10 +4840,14 @@ button.cs-done-chip { display: inline-flex; align-items: center; gap: 5px; min-h
 .muse-orb[data-state="thinking"] .muse-orb-orbital { opacity: 1; animation: museOrbSpin 1.8s linear infinite; }
 .muse-orb[data-state="thinking"] .muse-orb-aura { opacity: .76; animation: museAuraPulse 1.9s ease-in-out infinite; }
 .muse-orb[data-state="thinking"] .muse-orb-dot { background: var(--warn); }
-.muse-orb[data-state="responding"] .muse-orb-media { transform: scale(1.03); box-shadow: inset 0 1px 1px rgba(255, 255, 255, .36), 0 8px 22px color-mix(in srgb, var(--muse-color) 32%, rgba(0, 0, 0, .28)); }
-.muse-orb[data-state="responding"] .muse-orb-aura { opacity: .92; transform: scale(1.1); animation: museAuraPulse 1.3s ease-in-out infinite; }
-.muse-orb[data-state="responding"] .muse-orb-ring { border-color: var(--muse-color); box-shadow: 0 0 16px color-mix(in srgb, var(--muse-color) 46%, transparent); }
-.muse-orb[data-state="responding"] .muse-orb-dot { background: var(--muse-color); }
+.muse-orb[data-state="responding"] .muse-orb-media,
+.muse-orb[data-state="writing"] .muse-orb-media { transform: scale(1.03); box-shadow: inset 0 1px 1px rgba(255, 255, 255, .36), 0 8px 22px color-mix(in srgb, var(--muse-color) 32%, rgba(0, 0, 0, .28)); }
+.muse-orb[data-state="responding"] .muse-orb-aura,
+.muse-orb[data-state="writing"] .muse-orb-aura { opacity: .92; transform: scale(1.1); animation: museAuraPulse 1.3s ease-in-out infinite; }
+.muse-orb[data-state="responding"] .muse-orb-ring,
+.muse-orb[data-state="writing"] .muse-orb-ring { border-color: var(--muse-color); box-shadow: 0 0 16px color-mix(in srgb, var(--muse-color) 46%, transparent); }
+.muse-orb[data-state="responding"] .muse-orb-dot,
+.muse-orb[data-state="writing"] .muse-orb-dot { background: var(--muse-color); }
 .muse-orb[data-state="delegating"] .muse-orb-aura { opacity: .68; }
 .muse-orb[data-state="delegating"] .muse-orb-ring { border-color: color-mix(in srgb, var(--accent) 68%, var(--muse-color)); }
 .muse-orb[data-state="delegating"] .muse-orb-dot { background: var(--accent); }
@@ -4995,7 +5021,7 @@ button.cs-done-chip { display: inline-flex; align-items: center; gap: 5px; min-h
 }
 @media (prefers-reduced-motion: reduce) {
   .muse-orb, .muse-orb-aura, .muse-orb-ring, .muse-orb-orbital, .muse-orb-media,
-  .muse-eq i, .muse-handoff-beam::after {
+  .muse-orb-video, .muse-eq i, .muse-handoff-beam::after {
     animation: none !important;
     transition-duration: .01ms !important;
   }
