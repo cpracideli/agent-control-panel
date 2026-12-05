@@ -533,41 +533,6 @@ export default function App() {
   const online = useOnline();
   useKeyboardFlag();
   useDockAutoHide(`${nav.tab}:${page}`);
-  // Deep link from the iOS Shortcut (ntfy notification → Shortcut → /api/nav/go → app resumes here).
-  useEffect(() => {
-    if (!authed) return undefined;
-    let busy = false;
-    const claim = async () => {
-      if (busy || document.visibilityState === 'hidden') return;
-      busy = true;
-      try {
-        const r = await fetch('/api/nav/pending', { credentials: 'same-origin', cache: 'no-store' });
-        const j = r.ok ? await r.json() : {};
-        const hash = typeof j.hash === 'string' && j.hash.startsWith('#/') ? j.hash : '';
-        if (hash) {
-          const m = hash.match(/^#\/chat\/([^/?]+)/);
-          if (m) {
-            const chatId = 'web:' + decodeURIComponent(m[1]);
-            try { localStorage.setItem('acp_chat_open', chatId); } catch {}
-            window.location.hash = hash;
-            window.dispatchEvent(new CustomEvent('acp:open-chat', { detail: { chatId } }));
-          } else {
-            window.location.hash = hash;
-          }
-        }
-      } catch {} finally { busy = false; }
-    };
-    claim();
-    const onVis = () => { if (document.visibilityState === 'visible') claim(); };
-    document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('focus', claim);
-    window.addEventListener('pageshow', claim);
-    return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('focus', claim);
-      window.removeEventListener('pageshow', claim);
-    };
-  }, [authed]);
   const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW();
 
   const userKey = (me?.email || 'password').toLowerCase();
