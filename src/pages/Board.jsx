@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, Bot, CheckCircle2, CheckSquare, Circle, Clock, ExternalLink, Eye, MessageSquare, Pencil, Play, Plus, RotateCcw, Send, Settings2, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowRightLeft, Bot, CheckCircle2, CheckSquare, Circle, Clock, ExternalLink, Eye, MessageSquare, Pencil, Play, Plus, RotateCcw, Search, Send, Settings2, Target, Trash2, X } from 'lucide-react';
 import { bridge } from '../api.js';
 import { useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
-import { AddButton, HeaderActions, ListGroup, ListRow, useIsMobile } from '../native.jsx';
+import { AddButton, HeaderActions, ListGroup, ListRow, openContextMenu, useIsMobile } from '../native.jsx';
 import { BotSelect, BotAvatar } from './Bots.jsx';
 import { hashItemParts, itemHash, replaceHash, useHashItem } from '../lib/deepLink.js';
 
@@ -242,6 +242,53 @@ function TicketDetail({ ticket, onClose, onEdit, onChanged }) {
   );
 }
 
+const EMPTY_FILTERS = { q: '', bot: '', prio: '', goals: false };
+const fold = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function matchesFilters(tk, flt) {
+  if (flt.goals && !tk.goal) return false;
+  if (flt.prio && tk.priority !== flt.prio) return false;
+  if (flt.bot === '-' ? Boolean(tk.bot) : flt.bot && tk.bot !== flt.bot) return false;
+  const q = fold(flt.q.trim());
+  if (q && !fold([tk.id, tk.title, tk.description, tk.botName].join(' ')).includes(q)) return false;
+  return true;
+}
+
+// Filtros combináveis (busca, bot, prioridade, Goals) com os controles já existentes (.search, select, .seg).
+function BoardFilters({ value, onChange, bots, mobile, shown, total }) {
+  const t = useT();
+  const set = (k, v) => onChange({ ...value, [k]: v });
+  const active = value.q || value.bot || value.prio || value.goals;
+  return (
+    <div className="row wrap board-filters" style={{ gap: 8, marginBottom: 12 }}>
+      <label className={'search' + (mobile ? ' search-native' : '')} style={mobile ? { flex: '1 1 100%' } : undefined}>
+        <Search size={mobile ? 16 : 14} />
+        <input value={value.q} onChange={(e) => set('q', e.target.value)} placeholder={t('common.filter')} aria-label={t('common.filter')} />
+      </label>
+      <select value={value.bot} onChange={(e) => set('bot', e.target.value)} aria-label={t('bots.label')} style={mobile ? { flex: '1 1 40%', minWidth: 0 } : undefined}>
+        <option value="">{t('bd.fAllBots')}</option>
+        <option value="-">{t('bd.unassigned')}</option>
+        {(bots || []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+      </select>
+      <select value={value.prio} onChange={(e) => set('prio', e.target.value)} aria-label={t('bd.priority')} style={mobile ? { flex: '1 1 40%', minWidth: 0 } : undefined}>
+        <option value="">{t('bd.fAllPrio')}</option>
+        {['urgent', 'high', 'medium', 'low'].map((p) => <option key={p} value={p}>{t('bd.pr.' + p)}</option>)}
+      </select>
+      <div className="seg">
+        <button type="button" className={value.goals ? 'on' : ''} aria-pressed={value.goals} onClick={() => set('goals', !value.goals)}>
+          <Target size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />Goals
+        </button>
+      </div>
+      {active && (
+        <>
+          <span className="muted small">{shown}/{total}</span>
+          <Btn icon={X} className="ghost small" onClick={() => onChange(EMPTY_FILTERS)}>{t('bd.fClear')}</Btn>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function Board() {
   const t = useT();
   const f = useFmt();
@@ -261,11 +308,38 @@ export default function Board() {
     return () => window.removeEventListener('acp:new-ticket', onNew);
   }, []);
 
-  const list = tickets.data || [];
-  const detail = detailId ? list.find((x) => x.id === detailId) : null;
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  // Status otimista (DnD / troca rápida): aplicado na hora, desfeito se o PATCH falhar.
+  const [optimistic, setOptimistic] = useState({});
+  const [dragId, setDragId] = useState(null);
+  const dragRef = useRef(null); // o dragover pode chegar antes do re-render com dragId
+  const [dropCol, setDropCol] = useState(null);
+  const all = useMemo(() => (tickets.data || []).map((tk) => (optimistic[tk.id] && optimistic[tk.id] !== tk.status ? { ...tk, status: optimistic[tk.id] } : tk)), [tickets.data, optimistic]);
+  const list = useMemo(() => all.filter((tk) => matchesFilters(tk, filters)), [all, filters]);
+  const detail = detailId ? all.find((x) => x.id === detailId) : null;
+
+  const moveTicket = async (tk, status) => {
+    if (!tk || !status || tk.status === status) return;
+    setOptimistic((o) => ({ ...o, [tk.id]: status }));
+    try {
+      await bridge.patchTicket(tk.id, { status });
+      toast(t('bd.saved') + ' · ' + t('bd.st.' + status));
+      await tickets.reload(true);
+      runner.reload(true);
+    } catch (e) {
+      toast(t('bd.moveErr') + ((e && e.message) ? ': ' + e.message : ''), 'err');
+    } finally {
+      setOptimistic((o) => { const n = { ...o }; delete n[tk.id]; return n; });
+    }
+  };
+  const statusMenu = (tk, rect) => openContextMenu({
+    rect,
+    title: '#' + tk.id + ' · ' + t('bd.status'),
+    items: STATUSES.filter((st) => st !== tk.status).map((st) => ({ icon: STATUS_META[st]?.icon || Circle, label: t('bd.st.' + st), onClick: () => moveTicket(tk, st) })),
+  });
 
   // Deep link #/board/ID (Cmd+K, Inbox ou URL direta) abre o detalhe do ticket.
-  const [linked, clearLinked] = useHashItem('board');
+  const [linked, clearLinked] = useHashItem('board', () => setDetailId(null));
   useEffect(() => {
     if (!linked || !tickets.data) return;
     if (tickets.data.some((x) => x.id === linked[0])) setDetailId(linked[0]);
@@ -297,6 +371,9 @@ export default function Board() {
     <BoardRunnerBar runner={runner.data} bots={bots.data} busy={busy}
       onToggle={toggleRunner} onConfigure={() => setRunnerModal(true)} onTick={tickRunner} />
   );
+  const filterBar = (
+    <BoardFilters value={filters} onChange={setFilters} bots={bots.data} mobile={mobile} shown={list.length} total={all.length} />
+  );
   const modals = (
     <>
       {form && <TicketForm initial={form} bots={bots.data} onClose={() => setForm(null)} onSaved={() => { tickets.reload(true); runner.reload(true); }} />}
@@ -315,6 +392,7 @@ export default function Board() {
         </HeaderActions>
         <ErrorBox error={tickets.error} onRetry={() => tickets.reload()} />
         {runnerBar}
+        {filterBar}
         {STATUSES.map((st) => {
           const col = list.filter((x) => x.status === st);
           if (!col.length) return null;
@@ -330,6 +408,7 @@ export default function Board() {
                   badges={<>{st !== 'done' && <Badge kind={PRIO_KIND[tk.priority] || 'muted'}>{t('bd.pr.' + tk.priority)}</Badge>}{tk.interrupted && <Badge kind="err">{t('bd.interrupted')}</Badge>}</>}
                   subtitle={'#' + tk.id + ' · ' + (tk.botName || t('bd.unassigned')) + ' · ' + f.ago(tk.updated) + ((tk.comments || []).length ? ' · 💬 ' + tk.comments.length : '')}
                   onOpen={() => openDetail(tk.id)}
+                  onLongPress={(rect) => statusMenu(tk, rect)}
                   swipe={[
                     tk.interrupted && !tk.running && { icon: RotateCcw, label: t('bd.resume'), kind: 'warn', disabled: busy === 'res' + tk.id, onClick: () => resumeTicket(tk) },
                     st === 'todo' && tk.bot && !tk.running && { icon: Play, label: t('bd.runWithBot'), kind: 'warn', disabled: busy === 'run' + tk.id, onClick: () => runTicket(tk) },
@@ -344,7 +423,7 @@ export default function Board() {
             </ListGroup>
           );
         })}
-        {tickets.data && !list.length && <p className="muted empty-note">—</p>}
+        {tickets.data && !list.length && <p className="muted empty-note">{all.length ? t('bd.fNone') : '—'}</p>}
         {modals}
       </div>
     );
@@ -357,6 +436,7 @@ export default function Board() {
       {runnerBar}
       <Card title={t('bd.title', { n: list.length })} icon={CheckSquare}
         actions={<Btn icon={Plus} className="small" onClick={() => setForm({})}>{t('bd.new')}</Btn>}>
+        {filterBar}
         <div className="kanban">
           {STATUSES.map((st) => {
             const col = list.filter((x) => x.status === st);
@@ -364,7 +444,15 @@ export default function Board() {
             const StIc = STATUS_META[st]?.icon || CheckSquare;
             const stCls = STATUS_META[st]?.cls || 'st-todo';
             return (
-              <div key={st} className="kanban-col">
+              <div key={st} className={'kanban-col' + (dropCol === st ? ' drop-on' : '')}
+                onDragOver={(e) => { if (!dragRef.current && !e.dataTransfer.types.includes('text/x-ticket')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropCol !== st) setDropCol(st); }}
+                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropCol((c) => (c === st ? null : c)); }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const id = e.dataTransfer.getData('text/x-ticket') || dragRef.current;
+                  dragRef.current = null; setDropCol(null); setDragId(null);
+                  moveTicket(all.find((x) => x.id === id), st);
+                }}>
                 <div className="kanban-head">
                   <span className={'row-ic ' + stCls} style={{ width: 22, height: 22, borderRadius: 6 }}><StIc size={13} /></span>
                   <b>{t('bd.st.' + st)}</b>
@@ -373,12 +461,20 @@ export default function Board() {
                 <div className="kanban-items">
                   {!col.length && <div className="muted small" style={{ padding: '12px 4px', textAlign: 'center' }}>—</div>}
                   {visible.map((tk) => (
-                    <div key={tk.id} className="kanban-card press" onClick={() => openDetail(tk.id)}>
+                    <div key={tk.id} className={'kanban-card press' + (dragId === tk.id ? ' dragging' : '')} data-ticket={tk.id}
+                      draggable onDragStart={(e) => { e.dataTransfer.setData('text/x-ticket', tk.id); e.dataTransfer.effectAllowed = 'move'; dragRef.current = tk.id; setDragId(tk.id); }}
+                      onDragEnd={() => { dragRef.current = null; setDragId(null); setDropCol(null); }}
+                      onContextMenu={(e) => { e.preventDefault(); statusMenu(tk, e.currentTarget.getBoundingClientRect()); }}
+                      onClick={() => openDetail(tk.id)}>
                       <div className="row between" style={{ gap: 6 }}>
                         <span className="mono muted small">#{tk.id}{tk.goal ? ' 🎯' : ''}</span>
                         <div className="row" style={{ gap: 4 }}>
                           {tk.interrupted && <Badge kind="err">{t('bd.interrupted')}</Badge>}
                           {st !== 'done' && <Badge kind={PRIO_KIND[tk.priority] || 'muted'}>{t('bd.pr.' + tk.priority)}</Badge>}
+                          <button type="button" className="ghost kanban-move" aria-label={t('bd.status')} title={t('bd.status')}
+                            onClick={(e) => { e.stopPropagation(); statusMenu(tk, e.currentTarget.getBoundingClientRect()); }}>
+                            <ArrowRightLeft size={13} />
+                          </button>
                         </div>
                       </div>
                       <b className="kanban-title ellipsis-2">{tk.title}</b>
@@ -410,6 +506,11 @@ export default function Board() {
                       )}
                     </div>
                   ))}
+                  {st === 'done' && col.length > 5 && (
+                    <Btn className="ghost small block" onClick={() => setShowDone((v) => !v)}>
+                      {showDone ? t('bd.hideDone') : `${t('bd.showDone')} (${col.length})`}
+                    </Btn>
+                  )}
                 </div>
               </div>
             );

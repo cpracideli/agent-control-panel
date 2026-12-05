@@ -1308,6 +1308,10 @@ a.btn.small { padding: 5px 12px; font-size: 13px; }
 .kanban-items { display: flex; flex-direction: column; gap: 8px; }
 .kanban-card { background: var(--card); border-radius: 12px; padding: 10px 12px; box-shadow: var(--shadow); border: .5px solid var(--sep); cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
 @media (hover: hover) { .kanban-card:hover { border-color: var(--accent); } }
+.kanban-col.drop-on { box-shadow: inset 0 0 0 2px var(--accent); }
+.kanban-card.dragging { opacity: .45; }
+.kanban-move { width: 22px; height: 22px; padding: 0; display: inline-grid; place-items: center; border-radius: 6px; color: var(--muted); }
+@media (hover: hover) { .kanban-move { opacity: 0; } .kanban-card:hover .kanban-move, .kanban-move:focus-visible { opacity: 1; } }
 .kanban-title { font-size: 14px; line-height: 1.3; }
 .ticket-desc { white-space: pre-wrap; background: var(--sunken); border-radius: 12px; padding: 12px; font-size: 14px; line-height: 1.5; }
 .ticket-comment { background: var(--sunken); border-radius: 12px; padding: 10px 12px; }
