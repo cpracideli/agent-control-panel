@@ -1,7 +1,7 @@
 // Central 'Hoje' (ticket 7147cb): Briefing Diário, Aguardando sua decisão (Action Inbox), Execuções ativas e Tickets prioritários.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity, AlertTriangle, Bell, Bot, CalendarClock, CheckCircle2, ChevronRight, Clock, Eye, GitFork, Inbox, Mail, MessageSquare,
+  Activity, AlertTriangle, Bell, Bot, CalendarClock, CheckCircle2, ChevronRight, Clock, ExternalLink, Eye, GitFork, Inbox, Info, Loader2, Mail, MessageSquare,
   Newspaper, Pause, Pencil, Play, Plus, Send, ShieldCheck, SquareCheckBig, Star, Sun, Trash2, Zap,
 } from 'lucide-react';
 import { api, ApiError, bridge } from '../api.js';
@@ -16,7 +16,6 @@ const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() +
 const sameDay = (iso) => iso && new Date(iso).toDateString() === new Date().toDateString();
 const hhmm = (iso) => { try { return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
 const mmss = (s) => { const v = Math.max(0, Math.floor(s || 0)); return Math.floor(v / 60) + ':' + String(v % 60).padStart(2, '0'); };
-const newKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const chatHash = (chatId) => (typeof chatId === 'string' && chatId.startsWith('web:') ? '#/chat/' + chatId.slice(4) : '');
 
 // Briefing (Página Viva "briefing-diario"): os dados vêm do PageData; o áudio é um data URL grande, então sem cache local.
@@ -160,60 +159,110 @@ function BriefingBlock({ ld, schedules }) {
 // ---------- 2) Aguardando sua decisão ----------
 const FILTERS = [['all', 'Todos'], ['draft', 'Rascunhos'], ['prompt', 'Aprovações'], ['nudge', 'Nudges'], ['review', 'Revisão']];
 
-async function approveDraft(id, extra = {}) {
-  const body = { idempotencyKey: newKey(), ...extra };
-  try {
-    return await api('POST', '/bridge/drafts/' + encodeURIComponent(id) + '/approve', body, { 'Idempotency-Key': body.idempotencyKey });
-  } catch (e) {
-    // Ponte ainda sem o Aprovar & Disparar (01c808): cai no envio legado.
-    if (e instanceof ApiError && e.status === 404 && /rota/i.test(e.message)) return bridge.sendDraft(id);
-    throw e;
-  }
-}
-
 function DraftCard({ d, busy, run, refresh }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [mode, setMode] = useState(null); // null | 'edit' | 'sched'
   const [body, setBody] = useState(d.body || '');
   const [when, setWhen] = useState('');
+  const [sending, setSending] = useState(false);
+  const [uncertain, setUncertain] = useState(Boolean(d.uncertain));
+  const [errMsg, setErrMsg] = useState('');
   const email = d.channel === 'email';
-  const send = async (extra) => {
+  const isSending = sending || d.status === 'sending';
+
+  useEffect(() => {
+    if (d.status !== 'sending') setSending(false);
+    if (d.uncertain) setUncertain(true);
+  }, [d.status, d.uncertain]);
+
+  const send = async (extra = {}) => {
+    if (isSending && !extra.confirmResend) return;
+    setSending(true);
+    setErrMsg('');
+    if (extra.confirmResend) setUncertain(false);
     try {
-      const r = await approveDraft(d.id, extra);
-      toast(r?.alreadySent ? 'Já tinha sido enviado' : 'Enviado para ' + (d.to || 'destino'));
+      const payload = mode === 'edit' ? { body, ...extra } : extra;
+      const r = await bridge.approveDraft(d.id, payload);
+      setSending(false);
+      setUncertain(false);
+      if (mode === 'edit') setMode(null);
+      toast(r?.alreadySent ? 'Já tinha sido enviado (sem duplicar)' : 'Enviado para ' + (r?.to || d.to || 'destino'));
       refresh();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && /andamento/i.test(e.message)) { toast('Enviando…'); refresh(); return; }
-      if (e instanceof ApiError && e.status === 409 && /interrompido|confirmResend|pode ter chegado/i.test(e.message)) {
-        if (await confirm('Talvez já tenha sido enviado. Reenviar mesmo assim?')) return send({ confirmResend: true });
+      const code = e instanceof ApiError ? e.code : e?.code;
+      if (e?.status === 409 && (code === 'in_progress' || /andamento/i.test(e?.message || ''))) {
+        setSending(true);
+        toast('Enviando… aguardando confirmação');
+        refresh();
         return;
       }
-      toast(e.message, 'err');
+      setSending(false);
+      if (e?.status === 409 && (code === 'cancelled' || /cancelad/i.test(e?.message || ''))) {
+        toast('Rascunho já foi cancelado', 'err');
+        refresh();
+        return;
+      }
+      if (e?.status === 409 && (code === 'uncertain' || /interrompido|confirmResend|pode ter chegado/i.test(e?.message || ''))) {
+        setUncertain(true);
+        refresh();
+        return;
+      }
+      setErrMsg(e?.message || 'Erro ao enviar rascunho');
+      toast(e?.message || 'Erro ao enviar rascunho', 'err');
       refresh();
     }
   };
+
+  const draftHref = '#/inbox?draft=' + encodeURIComponent(d.id);
+  const pillKind = isSending ? 'warn' : d.status === 'error' ? 'err' : d.status === 'scheduled' ? 'warn' : 'accent';
+  const pillLabel = isSending ? 'Enviando…' : d.status === 'error' ? 'Falhou' : d.status === 'scheduled' ? 'Agendado' : 'Rascunho';
+
   return (
-    <article className="hj-icard draft" data-kind="draft">
+    <article className="hj-icard draft" data-kind="draft" data-draft-id={d.id}>
       <div className="hj-icard-h">
         <span className="hj-icard-ic" style={{ background: 'var(--ok)' }}>{email ? <Mail size={15} /> : <MessageSquare size={15} />}</span>
         <div className="grow hj-min">
           <b className="ellipsis">Rascunho · {d.to || 'sem destino'}</b>
           <div className="hj-xs">{email ? 'E-mail' : 'WhatsApp'}{d.bot ? ' · ' + d.bot : ''}{d.created ? ' · ' + hhmm(d.created) : ''}{d.status === 'scheduled' && d.scheduledAt ? ' · agendado ' + new Date(d.scheduledAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</div>
         </div>
-        <span className={'hj-pill ' + (d.status === 'error' ? 'err' : 'accent')}>{d.status === 'error' ? 'Falhou' : d.status === 'scheduled' ? 'Agendado' : 'Rascunho'}</span>
+        <span className={'hj-pill ' + pillKind}>{pillLabel}</span>
+        <a
+          href={draftHref}
+          className="ghost small icon press"
+          aria-label="Abrir rascunho na Inbox"
+          title="Abrir na Inbox"
+          onClick={(e) => { e.preventDefault(); go(draftHref); }}
+        >
+          <ExternalLink size={14} />
+        </a>
       </div>
       {d.subject && <div className="hj-xs"><b>Assunto:</b> {d.subject}</div>}
+      {d.note && <div className="inbox-note small"><Info size={12} /><span>{d.note}</span></div>}
       <div className="hj-draft-box">
         {mode === 'edit'
-          ? <textarea aria-label="Texto do rascunho" value={body} rows={4} onChange={(e) => setBody(e.target.value)} autoFocus />
+          ? <textarea aria-label="Texto do rascunho" value={body} rows={4} onChange={(e) => setBody(e.target.value)} autoFocus disabled={isSending} />
           : <div className="hj-draft-text">{d.body}</div>}
       </div>
-      {d.error && <div className="hj-xs err-text">{d.error}</div>}
+      {(errMsg || d.error) && <div className="hj-xs err-text" role="alert">{errMsg || d.error}</div>}
+      {uncertain && (
+        <div className="inbox-uncertain" role="alert">
+          <div className="row" style={{ gap: 6 }}>
+            <AlertTriangle size={14} />
+            <span className="small">Talvez já tenha sido enviado. Reenviar mesmo assim?</span>
+          </div>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <button type="button" className="small warn press" disabled={isSending} onClick={() => send({ confirmResend: true })}>
+              <Send size={13} /> Reenviar mesmo assim
+            </button>
+            <button type="button" className="ghost small press" onClick={() => setUncertain(false)}>Agora não</button>
+          </div>
+        </div>
+      )}
       {mode === 'sched' && (
         <div className="hj-acts">
-          <input type="datetime-local" aria-label="Data e hora do envio" value={when} onChange={(e) => setWhen(e.target.value)} />
-          <button type="button" className="small press" disabled={!when || busy === 'sc' + d.id}
+          <input type="datetime-local" aria-label="Data e hora do envio" value={when} onChange={(e) => setWhen(e.target.value)} disabled={isSending} />
+          <button type="button" className="small press" disabled={isSending || !when || busy === 'sc' + d.id}
             onClick={() => run('sc' + d.id, () => bridge.patchDraft(d.id, { scheduledAt: new Date(when).toISOString() }), 'Envio agendado').then((r) => { if (r) { setMode(null); refresh(); } })}>
             <CalendarClock size={14} /> Agendar
           </button>
@@ -223,18 +272,23 @@ function DraftCard({ d, busy, run, refresh }) {
       <div className="hj-acts">
         {mode === 'edit' ? (
           <>
-            <button type="button" className="small press" disabled={busy === 'sv' + d.id || !body.trim()}
+            <button type="button" className="small press" disabled={isSending || !body.trim()} onClick={() => send()}>
+              {isSending ? <Loader2 size={14} className="spin-ic" /> : <Send size={14} />} {isSending ? 'Enviando…' : 'Aprovar & Disparar'}
+            </button>
+            <button type="button" className="ghost small press" disabled={isSending || busy === 'sv' + d.id || !body.trim()}
               onClick={() => run('sv' + d.id, () => bridge.patchDraft(d.id, { body }), 'Texto salvo').then((r) => { if (r) { setMode(null); refresh(); } })}>Salvar texto</button>
-            <button type="button" className="ghost small press" onClick={() => { setBody(d.body || ''); setMode(null); }}>Cancelar</button>
+            <button type="button" className="ghost small press" disabled={isSending} onClick={() => { setBody(d.body || ''); setMode(null); }}>Cancelar</button>
           </>
         ) : (
           <>
-            <button type="button" className="small press" disabled={busy === 'ap' + d.id} onClick={() => run('ap' + d.id, () => send())}><Send size={14} /> Aprovar &amp; Disparar</button>
-            <button type="button" className="ghost small press" onClick={() => { setBody(d.body || ''); setMode('edit'); }}><Pencil size={14} /> Editar</button>
-            {mode !== 'sched' && <button type="button" className="ghost small press" onClick={() => setMode('sched')}><Clock size={14} /> Agendar</button>}
+            <button type="button" className="small press" disabled={isSending} onClick={() => send()}>
+              {isSending ? <Loader2 size={14} className="spin-ic" /> : <Send size={14} />} {isSending ? 'Enviando…' : 'Aprovar & Disparar'}
+            </button>
+            <button type="button" className="ghost small press" disabled={isSending} onClick={() => { setBody(d.body || ''); setMode('edit'); }}><Pencil size={14} /> Editar</button>
+            {mode !== 'sched' && <button type="button" className="ghost small press" disabled={isSending} onClick={() => setMode('sched')}><Clock size={14} /> Agendar</button>}
             <span className="grow" />
-            <button type="button" className="ghost small icon danger-text press" aria-label="Descartar rascunho" title="Descartar rascunho"
-              onClick={async () => { if (await confirm('Descartar o rascunho para ' + (d.to || 'este destino') + '?')) run('dd' + d.id, () => bridge.deleteDraft(d.id), 'Rascunho descartado').then(refresh); }}>
+            <button type="button" className="ghost small icon danger-text press" aria-label="Cancelar rascunho" title="Cancelar rascunho" disabled={isSending}
+              onClick={async () => { if (await confirm('Cancelar o rascunho para ' + (d.to || 'este destino') + '?')) run('dd' + d.id, () => bridge.cancelDraft(d.id, {}), 'Rascunho cancelado').then(refresh); }}>
               <Trash2 size={15} />
             </button>
           </>
@@ -292,6 +346,11 @@ function InboxBlock({ ld }) {
   const [busy, run] = useAction();
   const [filter, setFilter] = useState('all');
   const [all, setAll] = useState(false);
+  useEffect(() => {
+    const onDraftEv = () => ld.reload(true);
+    window.addEventListener('acp:draft-event', onDraftEv);
+    return () => window.removeEventListener('acp:draft-event', onDraftEv);
+  }, [ld]);
   const data = ld.data && !Array.isArray(ld.data) ? ld.data : null;
   if (ld.loading && !data) return <SkelCard rows={2} />;
   const refresh = () => { ld.reload(true); navRefresh(); };

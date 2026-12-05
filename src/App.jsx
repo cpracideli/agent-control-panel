@@ -102,6 +102,17 @@ const pageFromHash = (raw = window.location.hash) => {
 };
 
 const isInboxHash = (raw = window.location.hash) => /^#\/inbox(?:$|[/?#])/.test(raw || '');
+const draftIdFromInboxHash = (raw = window.location.hash) => {
+  const str = String(raw || '');
+  if (!isInboxHash(str)) return '';
+  const qIdx = str.indexOf('?');
+  if (qIdx < 0) return '';
+  try {
+    return new URLSearchParams(str.slice(qIdx + 1).split('#')[0]).get('draft') || '';
+  } catch {
+    return '';
+  }
+};
 
 const THEMES = [{ id: 'system', icon: Monitor }, { id: 'light', icon: Sun }, { id: 'dark', icon: Moon }, { id: 'terminal', icon: SquareTerminal }];
 
@@ -639,6 +650,7 @@ export default function App() {
   const openMoreSheet = useCallback(() => setMore(true), []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(() => isInboxHash());
+  const [focusDraftId, setFocusDraftId] = useState(() => draftIdFromInboxHash());
   const [pinnedNav, setPinnedNav] = useState(() => readPinnedNav());
   const [toolsOpen, setToolsOpen] = useState(() => readBoolPref('acp_nav_tools_open', true));
   const [sysOpen, setSysOpen] = useState(() => readBoolPref('acp_nav_sys_open', false));
@@ -757,10 +769,12 @@ export default function App() {
         setMore(false);
         setDockModal(false);
         setSearchOpen(false);
+        setFocusDraftId(draftIdFromInboxHash());
         setInboxOpen(true);
         return;
       }
       setInboxOpen(false);
+      setFocusDraftId('');
       stackNavRef.current.go(pageFromHash());
     };
     const onNavigate = (e) => {
@@ -771,11 +785,15 @@ export default function App() {
       setDockModal(false);
       setSearchOpen(false);
       if (isInboxHash(hash)) {
-        if (window.location.hash !== '#/inbox') window.history.replaceState(null, '', '#/inbox');
+        const draftId = draftIdFromInboxHash(hash);
+        const nextHash = draftId ? '#/inbox?draft=' + encodeURIComponent(draftId) : '#/inbox';
+        if (window.location.hash !== nextHash) window.history.replaceState(null, '', nextHash);
+        setFocusDraftId(draftId);
         setInboxOpen(true);
         return;
       }
       setInboxOpen(false);
+      setFocusDraftId('');
       if (chatId && chatId.startsWith('web:')) {
         try { localStorage.setItem('acp_chat_open', chatId); } catch {}
         const targetHash = hash && hash.startsWith('#/chat/') ? hash : '#/chat/' + encodeURIComponent(chatId.slice(4));
@@ -827,6 +845,7 @@ export default function App() {
     if (id === 'inbox') {
       haptic(8);
       setSearchOpen(false);
+      setFocusDraftId('');
       setInboxOpen(true);
       return;
     }
@@ -851,7 +870,7 @@ export default function App() {
       ? 'inbox'
       : nav.tab;
   const dockIndex = dock.indexOf(activeDockId);
-  const moreProps = { me, page, go, install, logout, dock, morePages, openDockSettings: () => setDockModal(true), openSearch: () => { setInboxOpen(false); setSearchOpen(true); }, openInbox: () => { setSearchOpen(false); setInboxOpen(true); }, inboxCount: navStatus.inboxCount, navStatus, relCount, relSev };
+  const moreProps = { me, page, go, install, logout, dock, morePages, openDockSettings: () => setDockModal(true), openSearch: () => { setInboxOpen(false); setFocusDraftId(''); setSearchOpen(true); }, openInbox: () => { setSearchOpen(false); setFocusDraftId(''); setInboxOpen(true); }, inboxCount: navStatus.inboxCount, navStatus, relCount, relSev };
   const renderScreen = (id, depth, isTop, cls, prev) => (
     <Screen key={id} id={id} depth={depth} isTop={isTop} active={tabOf(id) === nav.tab} cls={cls}
       backLabel={prev ? t('nav.' + prev) : ''} onBack={() => stackNav.pop()}
@@ -871,7 +890,7 @@ export default function App() {
           <button
             type="button"
             className={'nav-item' + (active ? ' active' : '')}
-            onClick={() => { setSearchOpen(false); setInboxOpen(true); }}
+            onClick={() => { setSearchOpen(false); setFocusDraftId(''); setInboxOpen(true); }}
             aria-current={active ? 'page' : undefined}
           >
             <span className="row-ic ic-inbox"><Inbox size={16} /></span>
@@ -1038,7 +1057,17 @@ export default function App() {
       {more && <MoreSheet {...moreProps} onClose={() => setMore(false)} />}
       {dockModal && <DockSettingsModal pages={DOCK_OPTIONS} dock={dock} onSave={saveDock} onClose={() => setDockModal(false)} />}
       {searchOpen && <GlobalSearchModal onClose={() => setSearchOpen(false)} go={go} />}
-      {inboxOpen && <ActionInboxModal onClose={() => { setInboxOpen(false); if (isInboxHash()) window.history.replaceState(null, '', hashOf(page)); }} go={go} />}
+      {inboxOpen && (
+        <ActionInboxModal
+          focusDraftId={focusDraftId}
+          onClose={() => {
+            setInboxOpen(false);
+            setFocusDraftId('');
+            if (isInboxHash()) window.history.replaceState(null, '', hashOf(page));
+          }}
+          go={go}
+        />
+      )}
     </div>
     </WaCallsProvider>
     </NotificationsProvider>

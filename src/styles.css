@@ -4703,3 +4703,24 @@ button.bots-m-fav b { font-size: 14.5px; }
 @media (hover: none) { .msg-capture { display: none; } } /* no toque, as 3 ações ficam no menu do toque longo */
 button.toast-act { margin-left: 4px; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--accent); color: #fff; flex: none; }
 .capture-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--sunken); border-radius: 0 10px 10px 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 7.5em; overflow: hidden; }
+
+/* ---------- Drafts e Action Inbox (01c808) ---------- */
+.spin-ic { animation: spin .9s linear infinite; flex: none; }
+.ok-ic { color: var(--ok); flex: none; }
+.inbox-draft-card { border: 1px solid var(--border); border-radius: 14px; padding: 12px; gap: 8px; background: var(--card); min-width: 0; transition: border-color 160ms, box-shadow 160ms; }
+.inbox-draft-focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent); }
+.inbox-draft-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.inbox-note { display: flex; align-items: flex-start; gap: 6px; padding: 6px 10px; border-radius: 10px; background: var(--sunken); color: var(--muted); overflow-wrap: anywhere; }
+.inbox-note svg { flex: none; margin-top: 2px; }
+.inbox-uncertain { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 12%, var(--card)); border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent); color: var(--text); }
+.inbox-uncertain svg { flex: none; color: var(--warn); }
+.inbox-receipt { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--card)); min-width: 0; }
+.inbox-receipt.st-sent { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); background: color-mix(in srgb, var(--ok) 7%, var(--card)); }
+.inbox-receipt.st-error, .inbox-receipt.err { border-color: color-mix(in srgb, var(--err) 45%, var(--border)); background: color-mix(in srgb, var(--err) 7%, var(--card)); }
+.inbox-log-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.inbox-log-btn { align-self: flex-start; gap: 5px; }
+.inbox-log-list { margin: 0; padding: 8px 10px; list-style: none; border-radius: 10px; background: var(--sunken); display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.inbox-log-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; overflow-wrap: anywhere; }
+.inbox-log-ev { font-weight: 600; color: var(--text); }
+.inbox-log-at { margin-left: auto; font-size: 11px; }
+@media (prefers-reduced-motion: reduce) { .spin-ic { animation: none; } }

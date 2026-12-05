@@ -302,6 +302,10 @@ export function NotificationsProvider({ authed, children }) {
         return;
       }
 
+      if (ev.type === 'draft') {
+        window.dispatchEvent(new CustomEvent('acp:draft-event', { detail: ev }));
+      }
+
       if (!enabledRef.current || pushSubscribedRef.current) return;
 
       if (ev.type === 'message') {
@@ -333,10 +337,16 @@ export function NotificationsProvider({ authed, children }) {
         const tag = ev.tag || 'computer-need-human';
         showLocalNotification(title, body, tag, ev.url || '/#/computer', '');
       } else if (ev.type === 'draft') {
-        const title = `Novo rascunho (${ev.channel || ''})`;
-        const body = ev.to ? `Para ${ev.to}: ${ev.body || ''}` : (ev.body || '');
+        const st = ev.status || '';
+        if (st && st !== 'draft' && st !== 'scheduled' && st !== 'error') return;
+        const ch = ev.channel === 'email' ? 'e-mail' : ev.channel === 'whatsapp' ? 'WhatsApp' : (ev.channel || 'mensagem');
+        const title = st === 'error' ? 'Falha ao enviar rascunho' : `Aprovar envio (${ch})`;
+        const body = ev.error
+          ? String(ev.error)
+          : (ev.to ? `Para ${ev.to}${ev.body ? ': ' + ev.body : ''}` : (ev.body || ''));
         const tag = ev.tag || (ev.id ? 'draft-' + ev.id : 'draft');
-        showLocalNotification(title, body, tag, ev.url || '/#/inbox', '');
+        const targetUrl = ev.url || ('/#/inbox?draft=' + encodeURIComponent(ev.id || ''));
+        showLocalNotification(title, body, tag, targetUrl, '');
       }
     };
 

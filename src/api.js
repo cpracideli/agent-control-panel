@@ -1,6 +1,17 @@
 export class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, data = null) {
+    super(message);
+    this.status = status;
+    this.data = data;
+    this.code = data && typeof data === 'object' ? data.code : undefined;
+  }
 }
+
+const newIdempotencyKey = () => (
+  globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID()
+    : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
+);
 
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
@@ -49,7 +60,7 @@ export async function api(method, path, body, extraHeaders) {
   const text = await r.text();
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (r.status === 401 && path !== '/login') onUnauthorized();
-  if (!r.ok) throw new ApiError((data && data.error) || `Erro ${r.status}`, r.status);
+  if (!r.ok) throw new ApiError((data && data.error) || `Erro ${r.status}`, r.status, data);
   if (method === 'GET' && data !== null && !extraHeaders) localCache.set(path, data);
   return data;
 }
@@ -210,8 +221,15 @@ export const bridge = {
   inbox: () => get('/bridge/inbox'),
   council: (prompt, providers, bot) => post('/bridge/council', { prompt, ...(providers?.length ? { providers } : {}), ...(bot ? { bot } : {}) }),
   drafts: () => get('/bridge/drafts'),
+  draft: (id) => get('/bridge/drafts/' + encodeURIComponent(id)),
   addDraft: (b) => post('/bridge/drafts', b),
   patchDraft: (id, b) => patch('/bridge/drafts/' + encodeURIComponent(id), b),
+  approveDraft: (id, body = {}, idempotencyKey) => {
+    const key = idempotencyKey || (body && body.idempotencyKey) || newIdempotencyKey();
+    const payload = { ...(body || {}), idempotencyKey: key };
+    return api('POST', '/bridge/drafts/' + encodeURIComponent(id) + '/approve', payload, { 'Idempotency-Key': key });
+  },
+  cancelDraft: (id, body = {}) => post('/bridge/drafts/' + encodeURIComponent(id) + '/cancel', body || {}),
   deleteDraft: (id) => del('/bridge/drafts/' + encodeURIComponent(id)),
   sendDraft: (id) => post('/bridge/drafts/' + encodeURIComponent(id) + '/send'),
   saveLocalMemory: (b) => put('/bridge/memory/local', b),

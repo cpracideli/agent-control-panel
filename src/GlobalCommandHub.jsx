@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, BarChart3, Bot, Brain, CalendarClock, Check, CheckSquare, Clock, FileCode2, FolderArchive, FolderGit2, Gauge, GitBranch, GitFork, Inbox, KeyRound, LayoutDashboard, Mail, MessageSquare, Monitor, Pencil, PhoneCall, Plug, Plus, ScrollText, Search, Send, Sparkles, Trash2, Wand2, X } from 'lucide-react';
-import { bridge } from './api.js';
+import { Activity, AlertTriangle, BarChart3, Bell, Bot, Brain, CalendarClock, Check, CheckCircle2, CheckSquare, ChevronDown, ChevronRight, Clock, FileCode2, FolderArchive, FolderGit2, Gauge, GitBranch, GitFork, History, Inbox, Info, KeyRound, LayoutDashboard, Loader2, Mail, MessageSquare, Monitor, Pencil, PhoneCall, Plug, Plus, ScrollText, Search, Send, Sparkles, Trash2, Wand2, X, Zap } from 'lucide-react';
+import { ApiError, bridge } from './api.js';
 import { useI18n } from './i18n.jsx';
 import { Badge, Btn, ErrorBox, Field, IconButton, Modal, useAction, useFmt, useLoad, useToast } from './ui.jsx';
 import { itemHash } from './lib/deepLink.js';
@@ -428,18 +428,314 @@ function NewDraftForm({ onClose, onSaved }) {
   );
 }
 
-export function ActionInboxModal({ onClose, go }) {
+const DRAFT_STATUS_META = {
+  draft: { label: 'Rascunho', kind: 'muted' },
+  scheduled: { label: 'Agendado', kind: 'warn' },
+  sending: { label: 'Enviando…', kind: 'warn' },
+  sent: { label: 'Enviado', kind: 'ok' },
+  error: { label: 'Falhou', kind: 'err' },
+  cancelled: { label: 'Cancelado', kind: 'muted' },
+};
+
+const DRAFT_LOG_LABELS = {
+  created: 'Criado',
+  edited: 'Editado',
+  approved: 'Aprovado',
+  sending: 'Enviando',
+  sent: 'Enviado',
+  error: 'Falha no envio',
+  'duplicate-blocked': 'Duplicado bloqueado',
+  cancelled: 'Cancelado',
+  reopened: 'Reaberto',
+  interrupted: 'Interrompido',
+};
+
+function draftStatusBadge(d, f, isSending) {
+  if (isSending || d.status === 'sending') return { label: 'Enviando…', kind: 'warn' };
+  if (d.status === 'scheduled' && d.scheduledAt) return { label: 'Agendado · ' + f.date(d.scheduledAt), kind: 'warn' };
+  return DRAFT_STATUS_META[d.status] || { label: d.status || 'Rascunho', kind: 'muted' };
+}
+
+function draftChannelLabel(channel) {
+  return channel === 'email' ? 'E-mail' : 'WhatsApp';
+}
+
+function DraftLogToggle({ log, f, defaultOpen = false }) {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!Array.isArray(log) || !log.length) return null;
+  return (
+    <div className="inbox-log-wrap">
+      <button
+        type="button"
+        className="ghost small inbox-log-btn"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <History size={13} />
+        <span>Histórico ({log.length})</span>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+      {open && (
+        <ul className="inbox-log-list">
+          {log.map((entry, idx) => {
+            const label = DRAFT_LOG_LABELS[entry.event] || entry.event || 'Evento';
+            const detail = [
+              entry.via ? 'via ' + entry.via : '',
+              entry.attempt ? 'tentativa ' + entry.attempt : '',
+              entry.chatId ? entry.chatId : '',
+              entry.error ? entry.error : '',
+            ].filter(Boolean).join(' · ');
+            return (
+              <li key={(entry.at || '') + '-' + idx} className="inbox-log-item">
+                <span className="inbox-log-ev">{label}</span>
+                {detail && <span className="muted">{detail}</span>}
+                {entry.at && <span className="muted inbox-log-at">{f.date(entry.at)}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function DraftReceiptCard({ draft, loading, error, f, onDismiss }) {
+  if (!loading && !error && !draft) return null;
+  if (loading) {
+    return (
+      <div className="inbox-receipt" data-draft-receipt="loading">
+        <div className="row" style={{ gap: 8 }}>
+          <Loader2 size={15} className="spin-ic" />
+          <span className="small muted">Carregando detalhes do rascunho…</span>
+        </div>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="inbox-receipt err" data-draft-receipt="error">
+        <div className="row between" style={{ gap: 8 }}>
+          <span className="row small" style={{ gap: 6 }}><AlertTriangle size={14} />{error}</span>
+          {onDismiss && <IconButton icon={X} size={14} className="ghost bare" label="Fechar aviso" onClick={onDismiss} />}
+        </div>
+      </div>
+    );
+  }
+  const st = draftStatusBadge(draft, f, false);
+  const deliveryInfo = draft.delivery?.chatId || draft.delivery?.messageId || draft.delivery?.via || '';
+  return (
+    <div className={'inbox-receipt st-' + (draft.status || 'muted')} data-draft-receipt={draft.id}>
+      <div className="row wrap" style={{ gap: 6 }}>
+        {draft.status === 'sent' ? <CheckCircle2 size={15} className="ok-ic" /> : draft.channel === 'email' ? <Mail size={15} /> : <MessageSquare size={15} />}
+        <b>Recibo do rascunho #{draft.id}</b>
+        <Badge kind={st.kind}>{st.label}</Badge>
+        <Badge kind="muted">{draftChannelLabel(draft.channel)}</Badge>
+        <span className="grow" />
+        {onDismiss && <IconButton icon={X} size={14} className="ghost bare" label="Fechar recibo" onClick={onDismiss} />}
+      </div>
+      <div className="meta-line muted small">
+        <span>Para: {draft.to || '—'}</span>
+        {draft.subject && <span>Assunto: {draft.subject}</span>}
+        {draft.sentAt && <span>Enviado em {f.date(draft.sentAt)}</span>}
+        {draft.cancelledAt && <span>Cancelado em {f.date(draft.cancelledAt)}</span>}
+        {deliveryInfo && <span>Entrega: {deliveryInfo}</span>}
+      </div>
+      {draft.note && (
+        <div className="inbox-note small">
+          <Info size={13} />
+          <span>{draft.note}</span>
+        </div>
+      )}
+      {draft.body && <p className="small inbox-draft-body">{draft.body}</p>}
+      {draft.error && <p className="err small" style={{ margin: 0 }}>{draft.error}</p>}
+      <DraftLogToggle log={draft.log} f={f} defaultOpen />
+    </div>
+  );
+}
+
+export function ActionInboxModal({ onClose, go, focusDraftId = '' }) {
   const f = useFmt();
   const toast = useToast();
   const inbox = useLoad(() => bridge.inbox(), [], { interval: 10000 });
   const [busy, run] = useAction();
   const [newDraft, setNewDraft] = useState(false);
   const [editingDraft, setEditingDraft] = useState(null);
+  const [draftTo, setDraftTo] = useState('');
+  const [draftSubject, setDraftSubject] = useState('');
   const [draftBody, setDraftBody] = useState('');
   const [draftSched, setDraftSched] = useState('');
+  const [sendingMap, setSendingMap] = useState({});
+  const [uncertainMap, setUncertainMap] = useState({});
+  const [cardErrors, setCardErrors] = useState({});
+  const [highlightedId, setHighlightedId] = useState('');
+  const [focusedReceipt, setFocusedReceipt] = useState(null);
+  const [focusedLoading, setFocusedLoading] = useState(false);
+  const [focusedError, setFocusedError] = useState('');
+  const draftCardRefs = useRef({});
+  const autoFocusedRef = useRef('');
+  const fetchedReceiptRef = useRef('');
 
   const data = inbox.data || { total: 0, prompts: [], nudges: [], drafts: [], reviewTickets: [], waitingWorkflows: [] };
+  const drafts = data.drafts || [];
   const refresh = () => { inbox.reload(true); window.dispatchEvent(new Event('acp:nav-refresh')); };
+
+  const startEdit = (d) => {
+    setEditingDraft(d.id);
+    setDraftTo(d.to || '');
+    setDraftSubject(d.subject || '');
+    setDraftBody(d.body || '');
+    setDraftSched(d.scheduledAt ? String(d.scheduledAt).slice(0, 16) : '');
+  };
+
+  // Foco automático ao abrir via deep-link #/inbox?draft=<id>
+  useEffect(() => {
+    if (!focusDraftId) {
+      autoFocusedRef.current = '';
+      fetchedReceiptRef.current = '';
+      setHighlightedId('');
+      setFocusedReceipt(null);
+      setFocusedLoading(false);
+      setFocusedError('');
+      return;
+    }
+    const match = drafts.find((d) => d.id === focusDraftId);
+    if (match) {
+      setHighlightedId(focusDraftId);
+      setFocusedReceipt(null);
+      setFocusedError('');
+      setFocusedLoading(false);
+      if (autoFocusedRef.current !== focusDraftId) {
+        autoFocusedRef.current = focusDraftId;
+        startEdit(match);
+        requestAnimationFrame(() => {
+          draftCardRefs.current[focusDraftId]?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        });
+      }
+      return;
+    }
+    if (inbox.loading && !inbox.data) return;
+    if (fetchedReceiptRef.current === focusDraftId) return;
+    fetchedReceiptRef.current = focusDraftId;
+    let cancelled = false;
+    setFocusedLoading(true);
+    setFocusedError('');
+    bridge.draft(focusDraftId)
+      .then((d) => {
+        if (!cancelled) {
+          setFocusedReceipt(d);
+          setFocusedError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setFocusedReceipt(null);
+          setFocusedError(e?.status === 404 ? `Rascunho #${focusDraftId} não encontrado.` : (e?.message || 'Erro ao carregar rascunho.'));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFocusedLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [focusDraftId, drafts, inbox.loading, inbox.data]);
+
+  // Atualização em tempo real via SSE global (acp:draft-event)
+  useEffect(() => {
+    const onDraftEvent = (e) => {
+      const ev = e?.detail || {};
+      const id = ev.id;
+      if (id) {
+        if (ev.status === 'sending') {
+          setSendingMap((m) => ({ ...m, [id]: true }));
+        } else if (ev.status) {
+          setSendingMap((m) => { if (!m[id]) return m; const n = { ...m }; delete n[id]; return n; });
+        }
+        if (ev.status === 'sent' || ev.status === 'cancelled') {
+          setUncertainMap((m) => { if (!m[id]) return m; const n = { ...m }; delete n[id]; return n; });
+          setCardErrors((m) => { if (!m[id]) return m; const n = { ...m }; delete n[id]; return n; });
+          setEditingDraft((cur) => (cur === id ? null : cur));
+          if (focusDraftId && id === focusDraftId) {
+            bridge.draft(id).then((d) => setFocusedReceipt(d)).catch(() => {});
+          }
+        }
+      }
+      inbox.reload(true);
+    };
+    window.addEventListener('acp:draft-event', onDraftEvent);
+    return () => window.removeEventListener('acp:draft-event', onDraftEvent);
+  }, [focusDraftId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleApprove = async (d, { confirmResend = false } = {}) => {
+    if ((sendingMap[d.id] || d.status === 'sending') && !confirmResend) return;
+    const isEd = editingDraft === d.id;
+    const payload = {
+      ...(isEd ? {
+        body: draftBody,
+        to: draftTo.trim(),
+        ...(d.channel === 'email' ? { subject: draftSubject.trim() } : {}),
+      } : {}),
+      ...(confirmResend ? { confirmResend: true } : {}),
+    };
+    setSendingMap((m) => ({ ...m, [d.id]: true }));
+    setCardErrors((m) => { if (!m[d.id]) return m; const n = { ...m }; delete n[d.id]; return n; });
+    if (confirmResend) {
+      setUncertainMap((m) => { if (!m[d.id]) return m; const n = { ...m }; delete n[d.id]; return n; });
+    }
+    try {
+      const r = await bridge.approveDraft(d.id, payload);
+      setSendingMap((m) => { const n = { ...m }; delete n[d.id]; return n; });
+      setUncertainMap((m) => { const n = { ...m }; delete n[d.id]; return n; });
+      if (editingDraft === d.id) setEditingDraft(null);
+      toast(r?.alreadySent ? 'Já tinha sido enviado (sem duplicar)' : 'Enviado para ' + (r?.to || d.to || 'destino'));
+      if (r && (focusDraftId === d.id || r.alreadySent || r.status === 'sent')) {
+        setFocusedReceipt(r);
+      }
+      refresh();
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : e?.code;
+      const errDraft = e instanceof ApiError ? e.data?.draft : null;
+      if (e?.status === 409 && (code === 'in_progress' || /andamento/i.test(e?.message || ''))) {
+        setSendingMap((m) => ({ ...m, [d.id]: true }));
+        toast('Enviando… aguardando confirmação');
+        refresh();
+        return;
+      }
+      setSendingMap((m) => { const n = { ...m }; delete n[d.id]; return n; });
+      if (e?.status === 409 && (code === 'cancelled' || /cancelad/i.test(e?.message || ''))) {
+        setUncertainMap((m) => { const n = { ...m }; delete n[d.id]; return n; });
+        if (editingDraft === d.id) setEditingDraft(null);
+        toast('Rascunho já foi cancelado', 'err');
+        if (errDraft) setFocusedReceipt(errDraft);
+        refresh();
+        return;
+      }
+      if (e?.status === 409 && (code === 'uncertain' || /interrompido|confirmResend|pode ter chegado/i.test(e?.message || ''))) {
+        setUncertainMap((m) => ({
+          ...m,
+          [d.id]: {
+            message: 'Talvez já tenha sido enviado. Reenviar mesmo assim?',
+            draft: errDraft,
+          },
+        }));
+        refresh();
+        return;
+      }
+      const msg = e?.message || 'Erro ao enviar rascunho';
+      setCardErrors((m) => ({ ...m, [d.id]: msg }));
+      toast(msg, 'err');
+      refresh();
+    }
+  };
+
+  const handleCancelDraft = async (d) => {
+    const r = await run('cd' + d.id, () => bridge.cancelDraft(d.id, {}), 'Rascunho cancelado');
+    if (r !== undefined) {
+      if (editingDraft === d.id) setEditingDraft(null);
+      setUncertainMap((m) => { const n = { ...m }; delete n[d.id]; return n; });
+      setCardErrors((m) => { const n = { ...m }; delete n[d.id]; return n; });
+      if (focusDraftId === d.id && r && typeof r === 'object' && r.id) setFocusedReceipt(r);
+      refresh();
+    }
+  };
 
   return (
     <Modal title={'Central de Decisões (' + data.total + ')'} onClose={onClose} wide>
@@ -451,14 +747,25 @@ export function ActionInboxModal({ onClose, go }) {
         </div>
         {newDraft && <NewDraftForm onClose={() => setNewDraft(false)} onSaved={refresh} />}
 
-        {data.total === 0 && !inbox.loading && (
-          <p className="muted" style={{ textAlign: 'center', padding: '18px 0' }}>✨ Tudo limpo! Nenhuma pendência aguardando sua decisão agora.</p>
+        <DraftReceiptCard
+          draft={focusedReceipt}
+          loading={focusedLoading}
+          error={focusedError}
+          f={f}
+          onDismiss={() => { setFocusedReceipt(null); setFocusedError(''); }}
+        />
+
+        {data.total === 0 && !inbox.loading && !focusedReceipt && !focusedLoading && (
+          <p className="muted row center" style={{ gap: 6, padding: '18px 0' }}>
+            <CheckCircle2 size={16} />
+            <span>Tudo limpo! Nenhuma pendência aguardando sua decisão agora.</span>
+          </p>
         )}
 
         {/* Prompts & Nudges */}
         {[...(data.prompts || []), ...(data.nudges || [])].length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
-            <b className="small">🔔 Aprovações & Nudges</b>
+            <b className="small row" style={{ gap: 6 }}><Bell size={14} />Aprovações &amp; Nudges</b>
             {[...(data.prompts || []), ...(data.nudges || [])].map((p) => (
               <div key={p.id} className="list-row wrap" style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 12 }}>
                 <div className="grow">
@@ -485,53 +792,142 @@ export function ActionInboxModal({ onClose, go }) {
         )}
 
         {/* Assisted Drafts */}
-        {(data.drafts || []).length > 0 && (
+        {drafts.length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
-            <b className="small">✉️ Rascunhos Assistidos ({data.drafts.length})</b>
-            {data.drafts.map((d) => (
-              <div key={d.id} className="stack" style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 12, gap: 8 }}>
-                <div className="row wrap" style={{ gap: 6 }}>
-                  {d.channel === 'email' ? <Mail size={14} /> : <MessageSquare size={14} />}
-                  <b>{d.to}</b>
-                  <Badge kind={d.status === 'scheduled' ? 'warn' : d.status === 'error' ? 'err' : 'muted'}>
-                    {d.status === 'scheduled' ? 'Agendado ' + f.date(d.scheduledAt) : d.status}
-                  </Badge>
-                  {d.subject && <span className="muted small">· {d.subject}</span>}
-                  <span className="grow" />
-                  <IconButton icon={Pencil} label="Editar" onClick={() => { setEditingDraft(editingDraft === d.id ? null : d.id); setDraftBody(d.body); setDraftSched(d.scheduledAt ? d.scheduledAt.slice(0, 16) : ''); }} />
-                  <IconButton icon={Trash2} className="ghost danger-text" label="Descartar" onClick={() => run('dd' + d.id, () => bridge.deleteDraft(d.id), 'Rascunho descartado').then(refresh)} />
-                </div>
-                {editingDraft === d.id ? (
-                  <div className="stack" style={{ gap: 6 }}>
-                    <textarea rows={3} value={draftBody} onChange={(e) => setDraftBody(e.target.value)} />
-                    <div className="row wrap">
-                      <input type="datetime-local" value={draftSched} onChange={(e) => setDraftSched(e.target.value)} />
-                      <span className="grow" />
-                      <Btn icon={Check} className="small" disabled={busy === 'sv' + d.id}
-                        onClick={() => run('sv' + d.id, () => bridge.patchDraft(d.id, { body: draftBody, scheduledAt: draftSched ? new Date(draftSched).toISOString() : '' }), 'Rascunho salvo').then(() => { setEditingDraft(null); refresh(); })}>
-                        Salvar
-                      </Btn>
-                    </div>
+            <b className="small row" style={{ gap: 6 }}><Mail size={14} />Rascunhos Assistidos ({drafts.length})</b>
+            {drafts.map((d) => {
+              const isSending = Boolean(sendingMap[d.id] || d.status === 'sending');
+              const isEditing = editingDraft === d.id;
+              const isFocused = highlightedId === d.id;
+              const st = draftStatusBadge(d, f, isSending);
+              const uncertain = uncertainMap[d.id] || (d.uncertain ? { message: 'Talvez já tenha sido enviado. Reenviar mesmo assim?', draft: d } : null);
+              const errMsg = cardErrors[d.id] || d.error || '';
+              return (
+                <div
+                  key={d.id}
+                  ref={(el) => { if (el) draftCardRefs.current[d.id] = el; else delete draftCardRefs.current[d.id]; }}
+                  data-draft-id={d.id}
+                  className={'stack inbox-draft-card' + (isFocused ? ' inbox-draft-focus' : '')}
+                >
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    {d.channel === 'email' ? <Mail size={14} /> : <MessageSquare size={14} />}
+                    <Badge kind="muted">{draftChannelLabel(d.channel)}</Badge>
+                    <b>{d.to || 'Sem destinatário'}</b>
+                    <Badge kind={st.kind}>{st.label}</Badge>
+                    {d.subject && !isEditing && <span className="muted small">· {d.subject}</span>}
+                    <span className="grow" />
+                    <IconButton
+                      icon={Pencil}
+                      label={isEditing ? 'Fechar edição' : 'Editar'}
+                      disabled={isSending}
+                      onClick={() => (isEditing ? setEditingDraft(null) : startEdit(d))}
+                    />
+                    <IconButton
+                      icon={Trash2}
+                      className="ghost danger-text"
+                      label="Cancelar rascunho"
+                      disabled={isSending || busy === 'cd' + d.id}
+                      onClick={() => handleCancelDraft(d)}
+                    />
                   </div>
-                ) : (
-                  <p className="small" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{d.body}</p>
-                )}
-                {d.error && <p className="err small" style={{ margin: 0 }}>{d.error}</p>}
-                <div className="row end">
-                  <Btn icon={Send} className="small" disabled={busy === 'sd' + d.id}
-                    onClick={() => run('sd' + d.id, () => bridge.sendDraft(d.id), 'Enviado com sucesso!').then(refresh)}>
-                    Enviar agora
-                  </Btn>
+                  {d.note && (
+                    <div className="inbox-note small">
+                      <Info size={13} />
+                      <span>{d.note}</span>
+                    </div>
+                  )}
+                  {isEditing ? (
+                    <div className="stack" style={{ gap: 8 }}>
+                      <div className="form-grid">
+                        <Field label={d.channel === 'email' ? 'E-mail destinatário' : 'Destinatário'}>
+                          <input value={draftTo} onChange={(e) => setDraftTo(e.target.value)} disabled={isSending} />
+                        </Field>
+                        {d.channel === 'email' && (
+                          <Field label="Assunto">
+                            <input value={draftSubject} onChange={(e) => setDraftSubject(e.target.value)} disabled={isSending} />
+                          </Field>
+                        )}
+                      </div>
+                      <Field label="Mensagem">
+                        <textarea rows={3} value={draftBody} onChange={(e) => setDraftBody(e.target.value)} disabled={isSending} />
+                      </Field>
+                      <div className="row wrap" style={{ gap: 8 }}>
+                        <input type="datetime-local" aria-label="Agendar envio" value={draftSched} onChange={(e) => setDraftSched(e.target.value)} disabled={isSending} />
+                        <span className="grow" />
+                        <button type="button" className="ghost small" onClick={() => setEditingDraft(null)} disabled={isSending}>Fechar edição</button>
+                        <Btn
+                          icon={Check}
+                          className="ghost small"
+                          disabled={isSending || busy === 'sv' + d.id}
+                          onClick={() => run(
+                            'sv' + d.id,
+                            () => bridge.patchDraft(d.id, {
+                              to: draftTo.trim(),
+                              ...(d.channel === 'email' ? { subject: draftSubject.trim() } : {}),
+                              body: draftBody,
+                              scheduledAt: draftSched ? new Date(draftSched).toISOString() : '',
+                            }),
+                            'Rascunho salvo',
+                          ).then((r) => { if (r) { setEditingDraft(null); refresh(); } })}
+                        >
+                          Salvar
+                        </Btn>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="small inbox-draft-body">{d.body}</p>
+                  )}
+
+                  {errMsg && <p className="err small" role="alert" style={{ margin: 0 }}>{errMsg}</p>}
+
+                  {uncertain && (
+                    <div className="inbox-uncertain" role="alert">
+                      <div className="row" style={{ gap: 6 }}>
+                        <AlertTriangle size={15} />
+                        <span className="small">{uncertain.message}</span>
+                      </div>
+                      <div className="row wrap" style={{ gap: 6 }}>
+                        <Btn
+                          icon={Send}
+                          className="small warn"
+                          disabled={isSending}
+                          onClick={() => handleApprove(d, { confirmResend: true })}
+                        >
+                          Reenviar mesmo assim
+                        </Btn>
+                        <button
+                          type="button"
+                          className="ghost small"
+                          onClick={() => setUncertainMap((m) => { const n = { ...m }; delete n[d.id]; return n; })}
+                        >
+                          Agora não
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="row wrap between" style={{ gap: 8 }}>
+                    <DraftLogToggle log={d.log} f={f} />
+                    <span className="grow" />
+                    <Btn
+                      icon={isSending ? Loader2 : Send}
+                      className="small"
+                      disabled={isSending}
+                      onClick={() => handleApprove(d)}
+                    >
+                      {isSending ? 'Enviando…' : 'Aprovar & Disparar'}
+                    </Btn>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
         {/* Tickets in Review / Blocked / Interrupted */}
         {(data.reviewTickets || []).length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
-            <b className="small">📋 Tarefas aguardando revisão ({data.reviewTickets.length})</b>
+            <b className="small row" style={{ gap: 6 }}><CheckSquare size={14} />Tarefas aguardando revisão ({data.reviewTickets.length})</b>
             {data.reviewTickets.map((tk) => (
               <div key={tk.id} className="list-row wrap" style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 10 }}>
                 <div className="grow">
@@ -555,7 +951,7 @@ export function ActionInboxModal({ onClose, go }) {
         {/* Waiting Workflows */}
         {(data.waitingWorkflows || []).length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
-            <b className="small">⚡ Workflows aguardando aprovação</b>
+            <b className="small row" style={{ gap: 6 }}><Zap size={14} />Workflows aguardando aprovação</b>
             {data.waitingWorkflows.map((w) => (
               <div key={w.id} className="list-row wrap" style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 10 }}>
                 <div className="grow">
