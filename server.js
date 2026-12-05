@@ -463,9 +463,8 @@ async function ensureVapid(panelOrigin = '') {
   return null;
 }
 async function sendPushToAll(payload, panelOrigin = '') {
-  const ntfy = await mirrorToNtfy(payload, panelOrigin);
   const keys = await ensureVapid(panelOrigin);
-  if (!keys || !BRIDGE_TOKEN) return { sent: 0, failed: 0, ntfy };
+  if (!keys || !BRIDGE_TOKEN) return { sent: 0, failed: 0 };
   const r = await fetch(`${BRIDGE_URL}/admin/push/subscriptions`, { headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` } });
   if (!r.ok) return { sent: 0, failed: 0 };
   const subs = await r.json().catch(() => []);
@@ -484,59 +483,7 @@ async function sendPushToAll(payload, panelOrigin = '') {
       }
     }
   }
-  return { sent, failed, ntfy };
-}
-
-// ---------- Deep link via iOS Shortcut (wrapper apps like WebApp can't receive Web Push nor open URLs) ----------
-// The ntfy notification runs the Shortcut "Abrir Agent" with the target screen as input; the Shortcut calls
-// /api/nav/go (token, no session) and opens the app; the panel then claims the pending screen on resume.
-const NAV_TOKEN = crypto.createHmac('sha256', BRIDGE_TOKEN || SECRET).update('acp-nav-go').digest('hex').slice(0, 32);
-let pendingNav = null;
-const NAV_TTL_MS = 120000;
-function navHash(raw) {
-  let h = String(raw || '').trim().replace(/^https?:\/\/[^#]*/i, '').replace(/^\/+/, '').replace(/^#\/?/, '');
-  if (!/^[A-Za-z0-9._~%:@!$&'()*+,;=\/?-]{1,300}$/.test(h)) return '';
-  return '#/' + h;
-}
-function navTargetFromPayload(payload = {}) {
-  const url = String(payload.url || '').trim();
-  const fromUrl = url ? navHash(url.includes('#') ? url.slice(url.indexOf('#')) : url) : '';
-  if (fromUrl) return fromUrl;
-  const chatId = String(payload.chatId || '');
-  if (chatId.startsWith('web:')) return '#/chat/' + encodeURIComponent(chatId.slice(4));
-  return '#/chat';
-}
-app.get('/api/nav/go', (req, res) => {
-  const t = String(req.query.t || '');
-  if (t.length !== NAV_TOKEN.length || !safeEq(t, NAV_TOKEN)) return res.status(401).type('text').send('token inválido');
-  const hash = navHash(req.query.h) || '#/chat';
-  pendingNav = { hash, at: Date.now() };
-  res.type('text').send('ok');
-});
-app.get('/api/nav/pending', auth, (req, res) => {
-  const p = pendingNav && Date.now() - pendingNav.at < NAV_TTL_MS ? pendingNav : null;
-  pendingNav = null;
-  res.json(p ? { hash: p.hash } : {});
-});
-async function mirrorToNtfy(payload, panelOrigin = '') {
-  const topic = String(env.NTFY_TOPIC || '').trim();
-  if (!topic) return false;
-  const origin = PUBLIC_URL || panelOrigin || '';
-  const shortcut = String(env.NTFY_SHORTCUT || 'Abrir Agent');
-  const target = navTargetFromPayload(payload).replace(/^#\//, '');
-  const body = {
-    topic,
-    title: payload.title || 'Agent',
-    message: payload.body || '',
-    click: 'shortcuts://run-shortcut?name=' + encodeURIComponent(shortcut) + '&input=text&text=' + encodeURIComponent(target),
-    ...(origin ? { attach: origin.replace(/\/+$/, '') + '/pwa-192.png', filename: 'agent.png' } : {}),
-  };
-  try {
-    const r = await fetch(String(env.NTFY_SERVER || 'https://ntfy.sh').replace(/\/+$/, '') + '/', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
-    return r.ok;
-  } catch (e) { console.warn('ntfy mirror failed:', e.message); return false; }
+  return { sent, failed };
 }
 
 app.get('/api/push/key', auth, async (req, res) => {
