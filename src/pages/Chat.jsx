@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, ChevronRight, Clock, Copy, ChevronLeft, Ellipsis, Flag, FolderGit2, GitBranch, GitFork, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, Archive, ArrowDown, ArrowLeftRight, ArrowRight, ArrowUp, AudioLines, Bot, Check, ChevronDown, ChevronRight, Clock, Copy, ChevronLeft, Cpu, Ellipsis, Flag, FolderGit2, GitBranch, GitFork, HelpCircle, History, Keyboard, Layers, Lock, Menu, MessageCircle, Monitor, PanelLeftClose, PanelLeftOpen, Mic, MicOff, Pencil, Phone, PhoneOff, Pin, Plus, RefreshCw, Reply, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, SquarePen, TextSelect, Trash2, Undo2, Users, UserRound, Volume1, Volume2, Wand2, Wrench, X } from 'lucide-react';
 import { bridge, localCache } from '../api.js';
 import { store, useI18n, useT } from '../i18n.jsx';
 import { MAX_FILE, MessageFiles, PendingFiles, RecordingTimer, SpeakButton, canRecord, hasTTS, pickAudioMime, prepareCallAudio, readAsBase64, setAudioSession, setCallAudioMode, speak, speakAndWait, stopSpeaking, unlockSpeech, useRecorder } from './chatMedia.jsx';
@@ -1498,7 +1498,7 @@ function BotPicker({ bots, value, onChange, label, hint, disabled }) {
   );
 }
 
-function ChatSettings({ chat, providers, bots, onChange, lockHint }) {
+function ChatSettings({ chat, providers, bots, onChange, lockHint, hideBot = false }) {
   const t = useT();
   if (!chat || !providers) return null;
   const prov = providers.providers.find((p) => p.id === chat.provider) || providers.providers[0];
@@ -1509,7 +1509,7 @@ function ChatSettings({ chat, providers, bots, onChange, lockHint }) {
   const efforts = agy ? (agyModel ? agyModel.efforts : []) : prov.efforts;
   return (
     <div className="chat-settings">
-      {bots?.length > 1 && <BotPicker bots={bots} value={chat.bot || 'default'} onChange={(id) => onChange({ bot: id })} label={t('bots.label')} hint={lockHint || t('bots.switchHint')} disabled={Boolean(lockHint)} />}
+      {!hideBot && bots?.length > 1 && <BotPicker bots={bots} value={chat.bot || 'default'} onChange={(id) => onChange({ bot: id })} label={t('bots.label')} hint={lockHint || t('bots.switchHint')} disabled={Boolean(lockHint)} />}
       <select value={chat.provider} onChange={(e) => onChange({ provider: e.target.value })} aria-label={t('chat.provider')}>
         {providers.providers.map((p) => <option key={p.id} value={p.id} disabled={!p.installed}>{p.name}{p.installed ? '' : ' (' + t('common.notInstalled') + ')'}</option>)}
       </select>
@@ -1522,6 +1522,346 @@ function ChatSettings({ chat, providers, bots, onChange, lockHint }) {
           <option value="">{t('common.defaultEffort')}</option>
           {efforts.map((e) => <option key={e} value={e}>{e}</option>)}
         </select>
+      )}
+    </div>
+  );
+}
+
+function summarizeChatModel(chat, providers) {
+  if (!chat || !providers?.providers?.length) return '';
+  const prov = providers.providers.find((p) => p.id === chat.provider) || providers.providers[0];
+  const agy = chat.provider === 'antigravity';
+  const ds = chat.provider === 'deepseek';
+  const rawModel = agy ? chat.agyModel : (ds ? (chat.dsModel || chat.model) : chat.model);
+  const modelObj = prov.models?.find((m) => m.id === rawModel);
+  const modelLabel = modelObj?.label || rawModel || chat.effModel || prov.defaultModel || '';
+  const effort = agy ? chat.agyEffort : chat.effort;
+  return [prov.name, modelLabel, effort].filter(Boolean).join(' · ');
+}
+
+function DesktopBotProjectMenu({ info, activeBot, bots, activeProject, activeBranch, lockHint, open, onToggle, onClose, onSelectBot, onOpenProject, onMoveProject }) {
+  const { t } = useI18n();
+  const wrapRef = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) onClose(); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [open, onClose]);
+
+  const botName = activeBot?.name || info?.bot || 'Agent';
+  return (
+    <div className="chat-botsel-wrap only-desktop" ref={wrapRef}>
+      <button
+        type="button"
+        className={'chat-botsel press' + (open ? ' open' : '')}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-chat-botsel="1"
+        onClick={onToggle}
+        title={activeProject ? `${botName} · ${activeProject.name}` : botName}
+      >
+        <span className="chat-botsel-av">
+          {activeBot ? <BotAvatar bot={activeBot} size={24} /> : <Bot size={14} />}
+        </span>
+        <span className="chat-botsel-name ellipsis">{botName}</span>
+        {activeProject && (
+          <span className="chat-botsel-sub ellipsis">
+            · {activeProject.name}
+          </span>
+        )}
+        <ChevronDown size={14} className="chat-botsel-chev" />
+      </button>
+      {open && (
+        <div className="chat-dd" role="menu" data-chat-botsel-menu="1">
+          {bots?.length > 0 && (
+            <div className="chat-pop-group">
+              <div className="chat-pop-lbl">{t('bots.label')}</div>
+              {lockHint && <div className="chat-pop-hint muted">{lockHint}</div>}
+              <div className="chat-dd-list">
+                {bots.map((b) => {
+                  const selected = (info.bot || 'default') === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      className={'chat-pi' + (selected ? ' on' : '')}
+                      disabled={Boolean(lockHint)}
+                      onClick={() => { onSelectBot(b.id); onClose(); }}
+                    >
+                      <BotAvatar bot={b} size={20} />
+                      <span className="grow ellipsis">{b.name}</span>
+                      {selected && <Check size={15} className="chat-pi-check" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          <div className="chat-pop-group">
+            <div className="chat-pop-lbl">{t('nav.projects')}</div>
+            {activeProject && (
+              <button type="button" role="menuitem" className="chat-pi on" onClick={() => { onClose(); onOpenProject(); }}>
+                <ProjectTile project={activeProject} size={20} />
+                <span className="grow">
+                  <span className="ellipsis" style={{ display: 'block' }}>{activeProject.name}</span>
+                  <small className="chat-pi-sub mono">
+                    {[activeBranch, (activeProject.envCount || 0) > 0 ? `${activeProject.envCount} envs` : ''].filter(Boolean).join(' · ') || activeProject.workdirRel || ''}
+                  </small>
+                </span>
+                <Check size={15} className="chat-pi-check" />
+              </button>
+            )}
+            <button type="button" role="menuitem" className="chat-pi" onClick={() => { onClose(); onMoveProject(); }}>
+              <Plus size={16} />
+              <span className="grow">{activeProject ? 'Trocar ou remover projeto…' : t('proj.moveToProject')}</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DesktopChatMorePopover({
+  open, onToggle, onClose, info, providers, bots, onChange, lockHint,
+  listHidden, onToggleList, voiceMode, onToggleVoice, hasTts,
+  runningTasksCount, compStatus, onReset, onRename, onNewTask,
+  onCouncil, onTraces, onUndo, onComputer, onDelete,
+}) {
+  const { t } = useI18n();
+  const wrapRef = useRef(null);
+  const btnRef = useRef(null);
+  const filterRef = useRef(null);
+  const menuRef = useRef(null);
+  const [filter, setFilter] = useState('');
+  const [modelOpen, setModelOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) { setFilter(''); setModelOpen(false); return undefined; }
+    const timer = setTimeout(() => filterRef.current?.focus(), 20);
+    const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) onClose(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        btnRef.current?.focus();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const items = [...(menuRef.current?.querySelectorAll('button.chat-pi:not(:disabled)') || [])].filter((el) => el.offsetParent !== null);
+        if (!items.length) return;
+        e.preventDefault();
+        const cur = items.indexOf(document.activeElement);
+        const next = e.key === 'ArrowDown'
+          ? (cur < 0 ? 0 : Math.min(cur + 1, items.length - 1))
+          : (cur <= 0 ? 0 : cur - 1);
+        items[next]?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { clearTimeout(timer); document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [open, onClose]);
+
+  const q = filter.trim().toLowerCase();
+  const matches = (...parts) => !q || parts.filter(Boolean).join(' ').toLowerCase().includes(q);
+  const modelSummary = summarizeChatModel(info, providers);
+  const compSub = compStatus?.status === 'running'
+    ? (compStatus?.needsHuman ? 'Rodando · precisa de você' : 'Rodando')
+    : 'Navegador compartilhado';
+
+  const groups = [
+    {
+      id: 'model',
+      label: 'Modelo',
+      items: info && providers ? [{
+        id: 'model',
+        icon: Cpu,
+        label: 'Modelo e esforço',
+        sub: modelSummary || 'Configurar provedor e modelo',
+        kind: 'model',
+        onClick: () => setModelOpen((v) => !v),
+      }] : [],
+    },
+    {
+      id: 'conv',
+      label: 'Conversa',
+      items: [
+        ...(info ? [{
+          id: 'reset',
+          icon: RotateCcw,
+          label: t('common.newSession'),
+          sub: lockHint || 'Mantém o histórico, zera o contexto',
+          kbd: '⌥⌘N',
+          disabled: Boolean(lockHint),
+          onClick: () => { onClose(); onReset(); },
+        }] : []),
+        {
+          id: 'list',
+          icon: listHidden ? PanelLeftOpen : PanelLeftClose,
+          label: listHidden ? t('chat.showList') : t('chat.hideList'),
+          kbd: '⌘B',
+          onClick: () => { onClose(); onToggleList(); },
+        },
+        ...(info ? [{
+          id: 'rename',
+          icon: Pencil,
+          label: t('chat.rename'),
+          onClick: () => { onClose(); onRename(); },
+        }] : []),
+        ...(hasTts ? [{
+          id: 'voice',
+          icon: AudioLines,
+          label: t('chat.voiceMode'),
+          sub: 'Lê as respostas em voz alta',
+          kbd: '⌥⌘V',
+          kind: 'switch',
+          checked: voiceMode,
+          onClick: () => onToggleVoice(),
+        }] : []),
+      ],
+    },
+    {
+      id: 'tools',
+      label: 'Ferramentas',
+      items: [
+        ...(info ? [
+          {
+            id: 'task',
+            icon: Layers,
+            label: 'Nova tarefa paralela',
+            sub: runningTasksCount > 0 ? `${runningTasksCount} em execução · Task Session` : 'Task Session sem travar o chat',
+            kbd: '⌥⌘T',
+            onClick: () => { onClose(); onNewTask(); },
+          },
+          {
+            id: 'council',
+            icon: Sparkles,
+            label: 'Conselho multi-modelo',
+            sub: '/council',
+            kbd: '⌥⌘C',
+            onClick: () => { onClose(); onCouncil(); },
+          },
+          {
+            id: 'traces',
+            icon: GitFork,
+            label: 'Grafo e waterfall',
+            sub: 'Rastreio desta conversa',
+            kbd: '⌥⌘G',
+            onClick: () => { onClose(); onTraces(); },
+          },
+        ] : []),
+        {
+          id: 'undo',
+          icon: Undo2,
+          label: 'Checkpoints e desfazer',
+          sub: 'Workspace',
+          kbd: '⌥⌘Z',
+          onClick: () => { onClose(); onUndo(); },
+        },
+        {
+          id: 'computer',
+          icon: Monitor,
+          label: 'Abrir Computador ao Vivo',
+          sub: compSub,
+          kbd: '⌥⌘M',
+          onClick: () => { onClose(); onComputer(); },
+        },
+      ],
+    },
+    {
+      id: 'danger',
+      label: '',
+      items: info ? [{
+        id: 'delete',
+        icon: Trash2,
+        label: t('chat.delete'),
+        kbd: '⌘⌫',
+        danger: true,
+        onClick: () => { onClose(); onDelete(); },
+      }] : [],
+    },
+  ];
+
+  const visibleGroups = groups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((it) => matches(g.label, it.label, it.sub, it.kbd)),
+    }))
+    .filter((g) => g.items.length > 0);
+
+  return (
+    <div className="chat-more-wrap only-desktop" ref={wrapRef}>
+      <button
+        ref={btnRef}
+        type="button"
+        className={'ghost icon-btn chat-more-btn' + (open ? ' on' : '')}
+        aria-label="Mais ações"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Mais ações (⌥⌘.)"
+        data-chat-more="1"
+        onClick={onToggle}
+      >
+        <Ellipsis size={19} />
+      </button>
+      {open && (
+        <div className="chat-pop" role="menu" ref={menuRef} data-chat-more-menu="1">
+          <label className="chat-pop-filter">
+            <Search size={14} />
+            <input
+              ref={filterRef}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filtrar ações…"
+              aria-label="Filtrar ações"
+            />
+          </label>
+          <div className="chat-pop-scroll">
+            {visibleGroups.map((g) => (
+              <div key={g.id} className="chat-pop-group">
+                {g.label && <div className="chat-pop-lbl">{g.label}</div>}
+                {g.items.map((it) => {
+                  const Icon = it.icon;
+                  return (
+                    <div key={it.id}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={'chat-pi' + (it.danger ? ' danger' : '')}
+                        disabled={it.disabled}
+                        data-chat-act={it.id}
+                        onClick={it.onClick}
+                      >
+                        <Icon size={16} />
+                        <span className="grow">
+                          <span className="chat-pi-title">{it.label}</span>
+                          {it.sub && <small className="chat-pi-sub">{it.sub}</small>}
+                        </span>
+                        {it.kind === 'switch' ? (
+                          <span className={'chat-sw' + (it.checked ? ' on' : '')} aria-hidden="true" />
+                        ) : it.kind === 'model' ? (
+                          modelOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />
+                        ) : it.kbd ? (
+                          <kbd className="chat-kbd">{it.kbd}</kbd>
+                        ) : null}
+                      </button>
+                      {it.kind === 'model' && modelOpen && info && providers && (
+                        <div className="chat-pop-modelbox">
+                          <ChatSettings chat={info} providers={providers} bots={bots} onChange={onChange} lockHint={lockHint} hideBot />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+            {!visibleGroups.length && <p className="muted small" style={{ padding: '10px 12px', margin: 0 }}>Nenhuma ação encontrada.</p>}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1822,11 +2162,29 @@ export default function Chat({ openMore, me }) {
   const [loadErr, setLoadErr] = useState(null);
   const [showList, setShowList] = useState(false);
   // desktop: the conversations column can be collapsed; remembered per browser
+  const [deskMenuOpen, setDeskMenuOpen] = useState(false);
+  const [botDdOpen, setBotDdOpen] = useState(false);
   const [listHidden, setListHiddenState] = useState(() => store.get('acp_chatlist_hidden') === '1');
   const toggleListHidden = () => setListHiddenState((h) => { store.set('acp_chatlist_hidden', h ? '0' : '1'); return !h; });
+  const deskShortcutsRef = useRef({});
   useEffect(() => {
     const onKey = (e) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && window.matchMedia('(min-width: 821px)').matches) { e.preventDefault(); toggleListHidden(); }
+      if (!window.matchMedia('(min-width: 821px)').matches) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const k = e.key.toLowerCase();
+      if (mod && !e.shiftKey && !e.altKey && k === 'b') { e.preventDefault(); toggleListHidden(); return; }
+      if (mod && e.altKey && !e.shiftKey) {
+        const s = deskShortcutsRef.current;
+        if (e.key === '.') { e.preventDefault(); setBotDdOpen(false); setDeskMenuOpen((v) => !v); }
+        else if (k === 'l' && s.hasInfo) { e.preventDefault(); s.openLiveVoiceCall?.(); }
+        else if (k === 'n' && s.hasInfo && !s.lockHint) { e.preventDefault(); s.reset?.(); }
+        else if (k === 't' && s.hasInfo) { e.preventDefault(); s.openNewTask?.(); }
+        else if (k === 'c' && s.hasInfo) { e.preventDefault(); s.openCouncil?.(); }
+        else if (k === 'g' && s.hasInfo) { e.preventDefault(); s.openTraces?.(); }
+        else if (k === 'z') { e.preventDefault(); s.openUndo?.(); }
+        else if (k === 'm') { e.preventDefault(); window.location.hash = '#/computer'; }
+        else if (k === 'v' && hasTTS()) { e.preventDefault(); s.toggleVoice?.(); }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -2989,6 +3347,21 @@ export default function Chat({ openMore, me }) {
         </div>
       </aside>
 
+      {(() => {
+        deskShortcutsRef.current = {
+          hasInfo: Boolean(info),
+          lockHint,
+          openLiveVoiceCall,
+          reset,
+          openNewTask: () => setNewTaskOpen(true),
+          openCouncil: () => { setText((prev) => (prev.startsWith('/council ') ? prev : '/council ' + prev)); inputRef.current?.focus(); },
+          openTraces: () => info && openChatTraces(info.id, 'chat'),
+          openUndo: () => setUndoOpen(true),
+          toggleVoice: () => setVoiceMode((v) => !v),
+        };
+        return null;
+      })()}
+
       <section className="chat-main" ref={mainRef}>
         <div className="chat-scrim" onClick={() => setShowList(false)} />
         <header className="chat-head">
@@ -2999,7 +3372,7 @@ export default function Chat({ openMore, me }) {
           {info && activeProject && (
             <button
               type="button"
-              className="proj-pill press"
+              className="proj-pill press only-mobile"
               onClick={() => setProjSheetOpen(true)}
               aria-label={activeProject.name}
               title={activeProject.name + (activeBranch ? ' · ' + activeBranch : '')}
@@ -3012,18 +3385,7 @@ export default function Chat({ openMore, me }) {
                   <span className="ellipsis">{activeBranch}</span>
                 </span>
               )}
-              {(activeProject.envCount || 0) > 0 && (
-                <span className="proj-pill-env only-desktop">
-                  <Lock size={11} />
-                  <span>{activeProject.envCount}</span>
-                </span>
-              )}
               {activeProject.exists === false && <span className="nav-dot err" aria-label={t('proj.gitErr')} />}
-            </button>
-          )}
-          {info && !activeProject && (
-            <button type="button" className="ghost small only-desktop proj-add-btn" onClick={() => setMoveChat(info)}>
-              <Plus size={13} /> {t('proj.addProjectShort')}
             </button>
           )}
           <div className="head-capsule only-mobile">
@@ -3040,23 +3402,67 @@ export default function Chat({ openMore, me }) {
               </span>
             </button>
           )}
-          {info && <div className="only-desktop"><ChatSettings chat={info} providers={providers.data} bots={botsL.data} onChange={change} lockHint={lockHint} /></div>}
-          {info && <IconButton icon={GitFork} className="ghost voice-toggle only-desktop" label="Grafo e waterfall desta conversa" onClick={() => openChatTraces(info.id, 'chat')} />}
-          {info && <IconButton icon={Layers} className={'ghost voice-toggle only-desktop' + (runningTasks.length ? ' on' : '')} label="Nova tarefa paralela (Task Session)" onClick={() => setNewTaskOpen(true)} />}
-          {info && <IconButton icon={Sparkles} className="ghost voice-toggle only-desktop" label="Conselho Multi-Modelo (/council)" onClick={() => { setText((prev) => (prev.startsWith('/council ') ? prev : '/council ' + prev)); inputRef.current?.focus(); }} />}
-          <IconButton icon={Undo2} className="ghost voice-toggle only-desktop" label="Checkpoints & Desfazer no Workspace" onClick={() => setUndoOpen(true)} />
-          {info && <IconButton icon={Phone} className="ghost voice-toggle only-desktop" label="Ligação de voz ao vivo" onClick={openLiveVoiceCall} />}
-          <IconButton icon={Monitor} className={'ghost voice-toggle only-desktop' + (compSt.data?.status === 'running' ? ' on' : '')} label={t('nav.computer')} onClick={() => { window.location.hash = '#/computer'; }} />
-          {hasTTS() && (
-            <IconButton icon={AudioLines} className={'ghost voice-toggle only-desktop' + (voiceMode ? ' on' : '')} label={t('chat.voiceMode') + ': ' + (voiceMode ? t('common.on') : t('common.off'))} onClick={() => setVoiceMode(!voiceMode)} />
+          {info && (
+            <DesktopBotProjectMenu
+              info={info}
+              activeBot={activeBot}
+              bots={botsL.data}
+              activeProject={activeProject}
+              activeBranch={activeBranch}
+              lockHint={lockHint}
+              open={botDdOpen}
+              onToggle={() => { setDeskMenuOpen(false); setBotDdOpen((v) => !v); }}
+              onClose={() => setBotDdOpen(false)}
+              onSelectBot={(id) => change({ bot: id })}
+              onOpenProject={() => setProjSheetOpen(true)}
+              onMoveProject={() => setMoveChat(info)}
+            />
           )}
           {info && (
-            <div className="row only-desktop">
-              <IconButton icon={Search} className={'ghost' + (showMsgSearch ? ' active' : '')} label={t('chat.searchMsgs')} onClick={() => { setShowMsgSearch((x) => !x); setMsgSearch(''); }} />
-              <IconButton icon={RotateCcw} label={lockHint || t('common.newSession') + ' — ' + t('chat.resetTitle')} onClick={reset} disabled={Boolean(lockHint)} />
-              <IconButton icon={Trash2} className="ghost danger-text" label={t('chat.delete')} onClick={() => remove(current)} />
-            </div>
+            <IconButton
+              icon={Search}
+              className={'ghost only-desktop' + (showMsgSearch ? ' active' : '')}
+              label={t('chat.searchMsgs') + ' (⌘F)'}
+              onClick={() => { setShowMsgSearch((x) => !x); setMsgSearch(''); }}
+            />
           )}
+          {info && (
+            <button
+              type="button"
+              className="chat-call-btn only-desktop press"
+              title="Ligação de voz ao vivo (⌥⌘L)"
+              onClick={openLiveVoiceCall}
+              data-chat-call="1"
+            >
+              <Phone size={15} />
+              <span>Ligar</span>
+            </button>
+          )}
+          <DesktopChatMorePopover
+            open={deskMenuOpen}
+            onToggle={() => { setBotDdOpen(false); setDeskMenuOpen((v) => !v); }}
+            onClose={() => setDeskMenuOpen(false)}
+            info={info}
+            providers={providers.data}
+            bots={botsL.data}
+            onChange={change}
+            lockHint={lockHint}
+            listHidden={listHidden}
+            onToggleList={toggleListHidden}
+            voiceMode={voiceMode}
+            onToggleVoice={() => setVoiceMode((v) => !v)}
+            hasTts={hasTTS()}
+            runningTasksCount={runningTasks.length}
+            compStatus={compSt.data}
+            onReset={reset}
+            onRename={() => info && setRenaming({ id: info.id, title: info.title })}
+            onNewTask={() => setNewTaskOpen(true)}
+            onCouncil={() => { setText((prev) => (prev.startsWith('/council ') ? prev : '/council ' + prev)); inputRef.current?.focus(); }}
+            onTraces={() => info && openChatTraces(info.id, 'chat')}
+            onUndo={() => setUndoOpen(true)}
+            onComputer={() => { window.location.hash = '#/computer'; }}
+            onDelete={() => remove(current)}
+          />
         </header>
         {showMsgSearch && (
           <div className="chat-search-bar">
