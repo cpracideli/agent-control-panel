@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, ChevronUp, Clock, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2, WifiOff } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, Check, ChevronDown, ChevronRight, ChevronUp, ClipboardPaste, Clock, Copy, CornerDownLeft, Delete, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2, WifiOff, X } from 'lucide-react';
 import { bridge } from '../api.js';
 import { store, useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, Modal, Sheet, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
@@ -236,6 +236,135 @@ function parseTs(v) {
   if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? v : v * 1000;
   const t = Date.parse(String(v));
   return Number.isFinite(t) ? t : 0;
+}
+
+const SPECIAL_KEYS = [
+  { key: 'Escape', label: 'Esc' },
+  { key: 'Tab', label: 'Tab' },
+  { key: 'Enter', label: 'Enter', icon: CornerDownLeft },
+  { key: 'Backspace', label: '⌫', aria: 'Backspace', icon: Delete },
+  { key: 'ArrowUp', label: '↑', aria: 'Seta para cima', icon: ArrowUp },
+  { key: 'ArrowDown', label: '↓', aria: 'Seta para baixo', icon: ArrowDown },
+  { key: 'ArrowLeft', label: '←', aria: 'Seta para esquerda', icon: ArrowLeft },
+  { key: 'ArrowRight', label: '→', aria: 'Seta para direita', icon: ArrowRight },
+];
+
+const SHORTCUT_KEYS = [
+  { combo: 'ctrl+a', label: '⌘/Ctrl+A' },
+  { combo: 'ctrl+c', label: '⌘/Ctrl+C' },
+  { combo: 'ctrl+v', label: '⌘/Ctrl+V' },
+];
+
+function RemoteKeyboardBar({ onSendText, onSendKey, onSendCombo, onPasteClipboard, onSendClipboardText, feedback, onClose, floating = false }) {
+  const [txt, setTxt] = useState('');
+  const [pasteBox, setPasteBox] = useState(false);
+  const [pasteTxt, setPasteTxt] = useState('');
+  const pasteRef = useRef(null);
+
+  const submitText = (e) => {
+    e.preventDefault();
+    if (!txt) return;
+    onSendText(txt);
+    setTxt('');
+  };
+
+  const handlePasteClick = async () => {
+    const ok = await onPasteClipboard();
+    if (!ok) {
+      setPasteBox(true);
+      setTimeout(() => pasteRef.current?.focus(), 20);
+    }
+  };
+
+  const submitManualPaste = (e) => {
+    e.preventDefault();
+    if (!pasteTxt) return;
+    onSendClipboardText(pasteTxt);
+    setPasteTxt('');
+    setPasteBox(false);
+  };
+
+  return (
+    <div
+      className={'comp-kbd-bar' + (floating ? ' floating' : '')}
+      data-comp-kbd-bar="1"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="comp-kbd-top">
+        <form className="comp-kbd-form" onSubmit={submitText}>
+          <Keyboard size={15} className="muted" />
+          <input
+            value={txt}
+            onChange={(e) => setTxt(e.target.value)}
+            placeholder="Digitar no navegador remoto… (Enter envia)"
+            aria-label="Digitar texto remoto"
+            data-rkbd-input="1"
+          />
+          <button type="submit" className="comp-tbtn pri press" disabled={!txt} data-rkbd-send="1">
+            <Send size={13} /><span>Enviar</span>
+          </button>
+        </form>
+        <button
+          type="button"
+          className="comp-tbtn press"
+          title="Colar área de transferência no navegador remoto"
+          onClick={handlePasteClick}
+          data-rkbd-paste="1"
+        >
+          <ClipboardPaste size={14} /><span>Colar</span>
+        </button>
+        <button type="button" className="comp-tbtn icon press" aria-label="Fechar teclado remoto" onClick={onClose} data-rkbd-close="1">
+          <X size={15} />
+        </button>
+      </div>
+
+      {pasteBox && (
+        <form className="comp-kbd-paste-box" onSubmit={submitManualPaste} data-rkbd-paste-box="1">
+          <input
+            ref={pasteRef}
+            value={pasteTxt}
+            onChange={(e) => setPasteTxt(e.target.value)}
+            placeholder="Cole o texto aqui e pressione Enter para colar na tela remota…"
+            aria-label="Texto para colar na área de transferência remota"
+          />
+          <button type="submit" className="comp-tbtn pri press" disabled={!pasteTxt}>Colar na tela</button>
+          <button type="button" className="comp-tbtn icon press" aria-label="Cancelar colagem" onClick={() => setPasteBox(false)}>
+            <X size={14} />
+          </button>
+        </form>
+      )}
+
+      <div className="comp-kbd-keys" role="toolbar" aria-label="Teclas especiais e atalhos">
+        {SPECIAL_KEYS.map(({ key, label, aria, icon: Icon }) => (
+          <button
+            key={key}
+            type="button"
+            className="comp-key-btn press"
+            aria-label={aria || label}
+            title={aria || label}
+            data-rkey={key}
+            onClick={() => onSendKey(key)}
+          >
+            {Icon ? <Icon size={13} /> : null}
+            {(!Icon || key === 'Enter') && <span>{label}</span>}
+          </button>
+        ))}
+        <span className="comp-key-sep" aria-hidden="true" />
+        {SHORTCUT_KEYS.map(({ combo, label }) => (
+          <button
+            key={combo}
+            type="button"
+            className="comp-key-btn combo press"
+            data-rcombo={combo}
+            onClick={() => onSendCombo(combo)}
+          >
+            {label}
+          </button>
+        ))}
+        {feedback && <span className="comp-kbd-fb" role="status" data-rkbd-fb="1">{feedback}</span>}
+      </div>
+    </div>
+  );
 }
 
 function VaultListContent({ secrets, currentDomain, busy, onFill, autoFocus = true }) {
@@ -501,10 +630,15 @@ export default function Computer() {
   const [hudOpen, setHudOpen] = useState(true);
   const [hudPinned, setHudPinned] = useState(false);
   const [hudPop, setHudPop] = useState(null); // null | 'vault'
+  const [kbdOpen, setKbdOpen] = useState(false);
+  const [kbdFeedback, setKbdFeedback] = useState('');
   const [needFilled, setNeedFilled] = useState(false);
   const [needTick, setNeedTick] = useState(() => Date.now());
   const needLocalStartRef = useRef(0);
   const popWrapRef = useRef(null);
+  const kbdFbTimerRef = useRef(null);
+  const msgSeqRef = useRef(0);
+  const pendingClipRef = useRef(new Map());
   const hudTimerRef = useRef(null);
   const hudWrapRef = useRef(null);
   const isFullscreen = isNativeFs || cssFs;
@@ -639,9 +773,24 @@ export default function Computer() {
 
   useEffect(() => {
     if (human || !running || !cursorEnabled) clearCursorVisuals();
+    if (!human || !running) setKbdOpen(false);
   }, [human, running, cursorEnabled, clearCursorVisuals]);
 
-  useEffect(() => () => clearCursorVisuals(), [clearCursorVisuals]);
+  useEffect(() => () => {
+    clearCursorVisuals();
+    if (kbdFbTimerRef.current) clearTimeout(kbdFbTimerRef.current);
+    for (const tm of pendingClipRef.current.values()) clearTimeout(tm);
+    pendingClipRef.current.clear();
+  }, [clearCursorVisuals]);
+
+  const flashKbdFeedback = useCallback((msg) => {
+    setKbdFeedback(msg);
+    if (kbdFbTimerRef.current) clearTimeout(kbdFbTimerRef.current);
+    kbdFbTimerRef.current = setTimeout(() => {
+      kbdFbTimerRef.current = null;
+      setKbdFeedback('');
+    }, 2400);
+  }, []);
 
   useEffect(() => {
     const onMessage = (e) => {
@@ -713,7 +862,41 @@ export default function Computer() {
         return;
       }
 
-      if (msg.type === 'computer-canvas-rect') {
+        if (msg.type === 'computer-key-ack') {
+          if (msg.ok === false) {
+            const errMsg = msg.error === 'readonly' ? 'Assuma o controle para enviar teclas' : `Tecla não aceita (${msg.error || 'erro'})`;
+            flashKbdFeedback(errMsg);
+            toast(errMsg, 'err');
+          } else {
+            flashKbdFeedback(`Enviado: ${msg.combo || msg.key || 'tecla'}`);
+          }
+          return;
+        }
+
+        if (msg.type === 'computer-clipboard-ack') {
+          if (msg.id && pendingClipRef.current.has(msg.id)) {
+            clearTimeout(pendingClipRef.current.get(msg.id));
+            pendingClipRef.current.delete(msg.id);
+          }
+          if (msg.ok) {
+            const label = msg.pasted ? `Colado (${msg.chars || 0} car.)` : `Enviado (${msg.chars || 0} car.)`;
+            flashKbdFeedback(label);
+            toast(msg.pasted ? 'Texto colado no navegador remoto' : 'Texto enviado ao navegador remoto');
+          } else {
+            const errMap = {
+              too_long: `Texto muito grande (máx. ${msg.max || 20000} caracteres)`,
+              empty: 'Área de transferência vazia',
+              readonly: 'Assuma o controle para colar',
+              disconnected: 'Viewer VNC desconectado',
+            };
+            const errMsg = errMap[msg.error] || 'Não foi possível colar no navegador remoto';
+            flashKbdFeedback(errMsg);
+            toast(errMsg, 'err');
+          }
+          return;
+        }
+
+        if (msg.type === 'computer-canvas-rect') {
         if (msg.fb && Number(msg.fb.w) > 0 && Number(msg.fb.h) > 0) {
           setFbSize({ w: Number(msg.fb.w), h: Number(msg.fb.h) });
         }
@@ -745,7 +928,7 @@ export default function Computer() {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [requestCanvasRect, requestViewState, clearVncTimers]);
+  }, [requestCanvasRect, requestViewState, clearVncTimers, flashKbdFeedback, toast]);
 
   const clearHudTimer = useCallback(() => {
     if (hudTimerRef.current) { clearTimeout(hudTimerRef.current); hudTimerRef.current = null; }
@@ -930,12 +1113,68 @@ export default function Computer() {
     return () => { try { es.close(); } catch {} };
   }, [clearCursorVisuals]);
 
-  const openViewerKeyboard = () => {
-    frameRef.current?.contentWindow?.postMessage(
-      { type: 'computer-keyboard', action: 'open' },
-      window.location.origin,
-    );
-  };
+  const toggleRemoteKeyboard = useCallback(() => {
+    if (!human || !running) return;
+    setKbdOpen((v) => !v);
+  }, [human, running]);
+
+  const sendRemoteText = useCallback((text) => {
+    const val = String(text || '');
+    if (!val) return;
+    postViewer({ type: 'computer-type', text: val });
+    postViewer({ type: 'computer-focus' });
+    flashKbdFeedback(`Digitado (${val.length} car.)`);
+  }, [postViewer, flashKbdFeedback]);
+
+  const sendRemoteKey = useCallback((key, modifiers) => {
+    const id = 'k' + (++msgSeqRef.current);
+    postViewer({ type: 'computer-key', key, ...(modifiers?.length ? { modifiers } : {}), id });
+    postViewer({ type: 'computer-focus' });
+    flashKbdFeedback(`Tecla ${key}`);
+  }, [postViewer, flashKbdFeedback]);
+
+  const sendRemoteCombo = useCallback((combo) => {
+    const id = 'c' + (++msgSeqRef.current);
+    postViewer({ type: 'computer-shortcut', combo, id });
+    postViewer({ type: 'computer-focus' });
+    flashKbdFeedback(`Atalho ${combo.toUpperCase()}`);
+  }, [postViewer, flashKbdFeedback]);
+
+  const sendRemoteClipboardText = useCallback((text) => {
+    const val = String(text || '');
+    if (!val) { toast('Nada para colar', 'err'); return false; }
+    if (val.length > 20000) { toast('Texto excede o limite de 20.000 caracteres', 'err'); return false; }
+    const id = 'cb' + (++msgSeqRef.current);
+    const hasNonLatin1 = /[^\u0000-\u00FF]/.test(val);
+    const payload = hasNonLatin1
+      ? { type: 'clipboard', text: val, mode: 'type', id }
+      : { type: 'clipboard', text: val, paste: true, id };
+    postViewer(payload);
+    postViewer({ type: 'computer-focus' });
+    // Degradação graciosa: se viewer antigo não enviar computer-clipboard-ack em 450ms, dá feedback local.
+    const tm = setTimeout(() => {
+      pendingClipRef.current.delete(id);
+      flashKbdFeedback(`Colado (${val.length} car.)`);
+      toast('Texto colado no navegador remoto');
+    }, 450);
+    pendingClipRef.current.set(id, tm);
+    return true;
+  }, [postViewer, flashKbdFeedback, toast]);
+
+  const pasteFromClipboard = useCallback(async () => {
+    try {
+      if (!navigator.clipboard?.readText) return false;
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        toast('Área de transferência vazia', 'err');
+        return true;
+      }
+      sendRemoteClipboardText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [sendRemoteClipboardText, toast]);
 
   const start = async () => {
     const r = await run('start', () => bridge.computerStart(url.trim()), t('comp.started'));
@@ -1206,11 +1445,12 @@ export default function Computer() {
                   </button>
                   <button
                     type="button"
-                    className="comp-fs-btn icon press"
-                    title="Teclado remoto"
+                    className={'comp-fs-btn icon press' + (kbdOpen ? ' active' : '')}
+                    title="Teclado remoto e área de transferência"
                     aria-label="Teclado remoto"
+                    aria-pressed={kbdOpen}
                     disabled={!human}
-                    onClick={openViewerKeyboard}
+                    onClick={toggleRemoteKeyboard}
                     data-fs-kbd="1"
                   >
                     <Keyboard size={16} />
@@ -1305,6 +1545,18 @@ export default function Computer() {
                   </div>
                 )}
               </div>
+              {kbdOpen && human && (
+                <RemoteKeyboardBar
+                  floating
+                  onSendText={sendRemoteText}
+                  onSendKey={sendRemoteKey}
+                  onSendCombo={sendRemoteCombo}
+                  onPasteClipboard={pasteFromClipboard}
+                  onSendClipboardText={sendRemoteClipboardText}
+                  feedback={kbdFeedback}
+                  onClose={() => setKbdOpen(false)}
+                />
+              )}
             </>
           )}
         </>
@@ -1472,7 +1724,7 @@ export default function Computer() {
                 <span>Assumir</span>
               </button>
             )}
-            <button type="button" className="press" disabled={!running || !human} onClick={openViewerKeyboard} data-mbar-kbd="1">
+            <button type="button" className={'press' + (kbdOpen ? ' active' : '')} disabled={!running || !human} aria-pressed={kbdOpen} onClick={toggleRemoteKeyboard} data-mbar-kbd="1">
               <Keyboard size={18} />
               <span>Teclado</span>
             </button>
@@ -1490,6 +1742,18 @@ export default function Computer() {
             </button>
           </div>
         </div>
+
+        {running && human && kbdOpen && !isFullscreen && (
+          <RemoteKeyboardBar
+            onSendText={sendRemoteText}
+            onSendKey={sendRemoteKey}
+            onSendCombo={sendRemoteCombo}
+            onPasteClipboard={pasteFromClipboard}
+            onSendClipboardText={sendRemoteClipboardText}
+            feedback={kbdFeedback}
+            onClose={() => setKbdOpen(false)}
+          />
+        )}
 
         {running && (
           <form className="comp-murl" onSubmit={openUrl}>
@@ -1647,7 +1911,15 @@ export default function Computer() {
           )}
 
           {running && human && (
-            <button type="button" className="comp-tbtn icon press" title="Teclado remoto" aria-label="Teclado remoto" onClick={openViewerKeyboard} data-comp-kbd="1">
+            <button
+              type="button"
+              className={'comp-tbtn icon press' + (kbdOpen ? ' active' : '')}
+              title="Teclado remoto e área de transferência"
+              aria-label="Teclado remoto"
+              aria-pressed={kbdOpen}
+              onClick={toggleRemoteKeyboard}
+              data-comp-kbd="1"
+            >
               <Keyboard size={16} />
             </button>
           )}
@@ -1710,6 +1982,18 @@ export default function Computer() {
             )}
           </div>
         </div>
+
+        {running && human && kbdOpen && !isFullscreen && (
+          <RemoteKeyboardBar
+            onSendText={sendRemoteText}
+            onSendKey={sendRemoteKey}
+            onSendCombo={sendRemoteCombo}
+            onPasteClipboard={pasteFromClipboard}
+            onSendClipboardText={sendRemoteClipboardText}
+            feedback={kbdFeedback}
+            onClose={() => setKbdOpen(false)}
+          />
+        )}
 
         {screen}
 
