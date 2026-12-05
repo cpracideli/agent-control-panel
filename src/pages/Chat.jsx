@@ -14,6 +14,7 @@ import CameraCapture from './CameraCapture.jsx';
 import { provName } from '../prov.js';
 import { ProvIcon, ProvMark } from '../ProvIcon.jsx';
 import { Disclosure, LongPressButton, openContextMenu, useLongPress, useScreen } from '../native.jsx';
+import CaptureModal, { CAPTURE_KINDS } from '../components/CaptureModal.jsx';
 import { openDocument, openImage } from '../viewer.jsx';
 import ChannelMark from '../components/ChannelMark.jsx';
 import { MoveToProjectSheet, ProjectContextSheet, ProjectFormModal, ProjectTile } from '../components/ProjectParts.jsx';
@@ -1361,7 +1362,18 @@ function MsgTime({ at, lang }) {
   return <time className="msg-time" dateTime={d.toISOString()} aria-hidden="true">{day && <span>{day}</span>}{time}</time>;
 }
 
-const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onResend, retryText, onRetryText, onQuote, onFork, onCorrect, bot, botsById, term }) {
+// Ações de captura (974e3e): 1 clique na mensagem → Ticket, Memória ou Rascunho já preenchidos.
+function CaptureButtons({ onPick }) {
+  return (
+    <span className="msg-capture" role="group" aria-label="Capturar mensagem">
+      {Object.entries(CAPTURE_KINDS).map(([k, c]) => (
+        <IconButton key={k} icon={c.icon} size={13} className="ghost bare" label={c.label} data-capture={k} onClick={() => onPick(k)} />
+      ))}
+    </span>
+  );
+}
+
+const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onResend, retryText, onRetryText, onQuote, onFork, onCorrect, onCapture, bot, botsById, term }) {
   const onRetry = retryText && onRetryText ? () => onRetryText(retryText) : undefined;
   const { t, lang } = useI18n();
   const f = useFmt();
@@ -1372,12 +1384,16 @@ const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onRe
   const lp = useLongPress((rect) => {
     setPressed(true); setTimeout(() => setPressed(false), 260);
     const when = m.at ? new Date(m.at).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }) : '';
+    const hasText = Boolean(m.text || m.transcript);
+    const capture = onCapture && hasText ? Object.entries(CAPTURE_KINDS).map(([k, c]) => ({ icon: c.icon, label: c.label, onClick: () => onCapture(k, m) })) : [];
     openContextMenu({ rect, title: when, items: m.role === 'user' ? [
+      ...capture,
       (m.text || m.transcript) && { icon: Copy, label: t('common.copy'), onClick: copy },
       m.text && onResend && { icon: Pencil, label: t('common.edit'), onClick: () => onResend(m.text) },
       onFork && { icon: GitBranch, label: 'Ramificar daqui (Fork)', onClick: () => onFork(m) },
       m.text && { icon: TextSelect, label: t('chat.selectText'), onClick: () => setSelectable(true) },
     ] : [
+      ...capture,
       m.text && { icon: Copy, label: t('common.copy'), onClick: copy },
       m.text && onQuote && { icon: Reply, label: t('chat.quote'), onClick: () => onQuote(m.text) },
       onFork && { icon: GitBranch, label: 'Ramificar daqui (Fork)', onClick: () => onFork(m) },
@@ -1396,9 +1412,10 @@ const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onRe
           <MessageFiles files={m.files} transcript={m.transcript} engine={m.transcriptEngine} pendingLabel={t('chat.transcribing')}
             pending={!m.transcript && !m.transcriptFailed && Date.now() - new Date(m.at).getTime() < 180000} />
           {m.text && <div className="bubble">{m.text}</div>}
-          {(m.injected || (m.text && onResend)) && (
+          {(m.injected || (m.text && onResend) || (onCapture && (m.text || m.transcript))) && (
             <div className="msg-actions-user">
               {m.injected && <span className="injected-tag">📨 {t('chat.injected')}</span>}
+              {onCapture && (m.text || m.transcript) && <CaptureButtons onPick={(k) => onCapture(k, m)} />}
               {m.text && onResend && <IconButton icon={RotateCcw} size={12} className="ghost bare" label={t('chat.resend')} onClick={() => onResend(m.text)} />}
             </div>
           )}
@@ -1434,6 +1451,7 @@ const Message = memo(function Message({ m, chatId, traceId, onInspectTrace, onRe
           {onCorrect && !m.error && <IconButton icon={Flag} size={13} className="ghost bare" label="Corrigir comportamento do bot" onClick={() => onCorrect(m)} />}
           {onQuote && m.text && <IconButton icon={Reply} size={13} className="ghost bare" label={t('chat.quote')} onClick={() => onQuote(m.text)} />}
           {m.text && <IconButton icon={Copy} size={13} className="ghost bare" label={t('common.copy')} onClick={() => { navigator.clipboard.writeText(m.text); toast(t('common.copied')); }} />}
+          {onCapture && m.text && !m.error && <CaptureButtons onPick={(k) => onCapture(k, m)} />}
         </div>
       </div>
     </div>
@@ -2195,6 +2213,7 @@ export default function Chat({ openMore, me }) {
   const [renaming, setRenaming] = useState(null);
   const [queuedAhead, setQueuedAhead] = useState(0);
   const [correctMsg, setCorrectMsg] = useState(null);
+  const [capture, setCapture] = useState(null);
   const [correctText, setCorrectText] = useState('');
   const [undoOpen, setUndoOpen] = useState(false);
   const undoL = useLoad(() => (undoOpen ? bridge.undoList() : Promise.resolve([])), [undoOpen]);
@@ -2411,6 +2430,7 @@ export default function Chat({ openMore, me }) {
     correct: (m) => latest.current.correct(m),
     retry: (txt) => latest.current.retry(txt),
     inspectTrace: (tid) => latest.current.inspectTrace(tid),
+    capture: (kind, m) => latest.current.capture(kind, m),
   }), []);
 
   const select = (id, replace) => {
@@ -3004,6 +3024,7 @@ export default function Chat({ openMore, me }) {
     correct: (msg) => { setCorrectMsg(msg); setCorrectText(''); },
     retry: (txt) => send(null, txt),
     inspectTrace: (tid) => openChatTraces(current, tid ? 'run' : 'chat', tid || ''),
+    capture: (kind, msg) => setCapture({ kind, m: msg }),
   };
   const mentionQuery = useMemo(() => {
     if ((botsL.data || []).length <= 1) return null;
@@ -3523,7 +3544,7 @@ export default function Chat({ openMore, me }) {
               traceId={m.role === 'assistant' ? matchMessageTrace(m, chatTracesList) : ''}
               onInspectTrace={m.role === 'assistant' ? msgActions.inspectTrace : undefined}
               bot={botsById[m.bot]} botsById={botsById} term={term}
-              onResend={msgActions.resend} onQuote={msgActions.quote} onFork={msgActions.fork} onCorrect={msgActions.correct}
+              onResend={msgActions.resend} onQuote={msgActions.quote} onFork={msgActions.fork} onCorrect={msgActions.correct} onCapture={msgActions.capture}
               retryText={retryTexts[idx]} onRetryText={msgActions.retry} />
           ))}
           {activeSuggestions.length > 0 && (
@@ -3828,6 +3849,7 @@ export default function Chat({ openMore, me }) {
           onSaved={() => { projectsL.reload(true); chats.reload(true); }}
         />
       )}
+      {capture && <CaptureModal kind={capture.kind} m={capture.m} chat={info || { id: current }} bots={botsL.data || []} onClose={() => setCapture(null)} />}
       {correctMsg && (
         <Modal title="Corrigir comportamento do bot" onClose={() => setCorrectMsg(null)}>
           <form className="stack" onSubmit={saveCorrection}>

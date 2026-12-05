@@ -33,10 +33,11 @@ const ToastCtx = createContext(() => {});
 export const useToast = () => useContext(ToastCtx);
 export function ToastProvider({ children }) {
   const [items, setItems] = useState([]);
-  const push = useCallback((text, kind = 'ok') => {
+  // action opcional: { label, onClick } vira um link rápido dentro do toast (ex.: "Abrir" o item criado).
+  const push = useCallback((text, kind = 'ok', action) => {
     const id = Math.random();
-    setItems((x) => [...x, { id, text, kind }]);
-    setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), kind === 'err' ? 7000 : 3500);
+    setItems((x) => [...x, { id, text, kind, action }]);
+    setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), kind === 'err' ? 7000 : action ? 6500 : 3500);
   }, []);
   return (
     <ToastCtx.Provider value={push}>
@@ -45,6 +46,7 @@ export function ToastProvider({ children }) {
         {items.map((t) => (
           <div key={t.id} className={'toast ' + t.kind}>
             {t.kind === 'err' ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}<span>{t.text}</span>
+            {t.action && <button type="button" className="toast-act press" onClick={() => { setItems((x) => x.filter((y) => y.id !== t.id)); t.action.onClick(); }}>{t.action.label}</button>}
           </div>
         ))}
       </div>

@@ -239,9 +239,16 @@ export function DetailSheet({ title, header, children, actions = [], onClose }) 
 // openContextMenu({ rect, title, items: [{ icon, label, onClick, danger }] }) from anywhere;
 // <ContextMenuHost /> (mounted once in App) renders it over a blurred backdrop, next to the pressed element.
 const CTX_EVT = 'acp-context-menu';
+let activeTouches = 0;
+if (typeof window !== 'undefined') {
+  const trackTouch = (e) => { activeTouches = e.touches?.length || 0; };
+  window.addEventListener('touchstart', trackTouch, { capture: true, passive: true });
+  window.addEventListener('touchend', trackTouch, { capture: true, passive: true });
+  window.addEventListener('touchcancel', trackTouch, { capture: true, passive: true });
+}
 export function openContextMenu(menu) {
   haptic(12);
-  window.dispatchEvent(new CustomEvent(CTX_EVT, { detail: menu }));
+  window.dispatchEvent(new CustomEvent(CTX_EVT, { detail: { ...menu, fromTouch: menu?.fromTouch ?? activeTouches > 0 } }));
 }
 
 export function ContextMenuHost() {
@@ -249,12 +256,35 @@ export function ContextMenuHost() {
   const [leaving, setLeaving] = useState(false);
   const panelRef = useRef(null);
   const openedAt = useRef(0);
+  const armed = useRef(true);
+  const armTimer = useRef(null);
   const [pos, setPos] = useState(null);
   useEffect(() => {
-    const on = (e) => { openedAt.current = Date.now(); setLeaving(false); setPos(null); setMenu(e.detail); };
+    const on = (e) => {
+      clearTimeout(armTimer.current);
+      openedAt.current = Date.now();
+      armed.current = !e.detail?.fromTouch;
+      setLeaving(false);
+      setPos(null);
+      setMenu(e.detail);
+    };
     window.addEventListener(CTX_EVT, on);
-    return () => window.removeEventListener(CTX_EVT, on);
+    return () => { window.removeEventListener(CTX_EVT, on); clearTimeout(armTimer.current); };
   }, []);
+  useEffect(() => {
+    if (!menu || armed.current) return undefined;
+    const armLater = () => {
+      clearTimeout(armTimer.current);
+      armTimer.current = setTimeout(() => { armed.current = true; }, 420);
+    };
+    if (activeTouches === 0) armLater();
+    window.addEventListener('touchend', armLater, true);
+    window.addEventListener('touchcancel', armLater, true);
+    return () => {
+      window.removeEventListener('touchend', armLater, true);
+      window.removeEventListener('touchcancel', armLater, true);
+    };
+  }, [menu]);
   useEffect(() => {
     if (!menu) return undefined;
     const k = (e) => e.key === 'Escape' && close();
@@ -273,17 +303,20 @@ export function ContextMenuHost() {
     const left = Math.min(Math.max(12, (r.left + r.right) / 2 - w / 2), vw - w - 12);
     setPos({ top, left, origin: top < r.top ? 'bottom' : 'top' });
   }, [menu]);
-  // the finger lifting at the end of the long press must not dismiss the menu it just opened
+  // the finger lifting at the end of the long press must not dismiss the menu or trigger an item beneath it
+  const armNow = () => { clearTimeout(armTimer.current); armed.current = true; };
   const close = (fromBackdrop) => { if (leaving || (fromBackdrop === true && Date.now() - openedAt.current < 450)) return; setLeaving(true); setTimeout(() => { setMenu(null); setLeaving(false); }, 160); };
   if (!menu) return null;
   return createPortal(
-    <div className={'ctx-bg' + (leaving ? ' leaving' : '')} onMouseDown={(e) => e.target === e.currentTarget && close(true)} onTouchStart={(e) => e.target === e.currentTarget && close(true)}>
-      <div ref={panelRef} className="ctx-menu" role="menu" aria-label={menu.title || ''}
+    <div className={'ctx-bg' + (leaving ? ' leaving' : '')}
+      onMouseDown={(e) => { if (e.target === e.currentTarget && armed.current) close(true); }}
+      onTouchStart={(e) => { if (e.target === e.currentTarget && e.touches.length === 1) { armNow(); close(true); } }}>
+      <div ref={panelRef} className="ctx-menu" role="menu" aria-label={menu.title || ''} onTouchStart={armNow}
         style={pos ? { top: pos.top, left: pos.left, transformOrigin: pos.origin + ' center' } : { visibility: 'hidden' }}>
         {menu.title && <div className="ctx-title">{menu.title}</div>}
         {menu.items.filter(Boolean).map((it) => (
           <button key={it.label} type="button" role="menuitem" className={'ctx-item' + (it.danger ? ' danger' : '')} disabled={it.disabled}
-            onClick={() => { close(); setTimeout(it.onClick, 0); }}>
+            onClick={(e) => { if (!armed.current) { e.preventDefault(); e.stopPropagation(); return; } close(); setTimeout(it.onClick, 0); }}>
             <span className="grow">{it.label}</span>{it.icon && <it.icon size={18} />}
           </button>
         ))}

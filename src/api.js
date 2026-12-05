@@ -214,6 +214,7 @@ export const bridge = {
   patchDraft: (id, b) => patch('/bridge/drafts/' + encodeURIComponent(id), b),
   deleteDraft: (id) => del('/bridge/drafts/' + encodeURIComponent(id)),
   sendDraft: (id) => post('/bridge/drafts/' + encodeURIComponent(id) + '/send'),
+  saveLocalMemory: (b) => put('/bridge/memory/local', b),
   pageData: (id) => get('/bridge/pages/' + encodeURIComponent(id) + '/data'),
   setPageData: (id, data) => put('/bridge/pages/' + encodeURIComponent(id) + '/data', data),
   patchPageData: (id, data) => patch('/bridge/pages/' + encodeURIComponent(id) + '/data', data),

@@ -4692,3 +4692,14 @@ button.bots-m-fav { flex: none; width: 144px; scroll-snap-align: start; display:
 button.bots-m-fav b { font-size: 14.5px; }
 .bots-mobile .group-label .row { width: 100%; }
 @media (max-width: 1100px) { .bots-card.list .bots-card-top { flex-basis: 200px; } .bots-card.list .bots-card-chips { display: none; } }
+
+/* ---------- Captura em 1 toque nas mensagens (974e3e) ---------- */
+.msg-capture { display: inline-flex; align-items: center; gap: 4px; }
+.msg-actions-user .msg-capture { margin-right: 4px; }
+@media (hover: hover) and (pointer: fine) {
+  .msg.bot .msg-meta .msg-capture { opacity: 0; transition: opacity 120ms; }
+  .msg.bot:hover .msg-meta .msg-capture, .msg-meta .msg-capture:focus-within { opacity: 1; }
+}
+@media (hover: none) { .msg-capture { display: none; } } /* no toque, as 3 ações ficam no menu do toque longo */
+button.toast-act { margin-left: 4px; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--accent); color: #fff; flex: none; }
+.capture-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--sunken); border-radius: 0 10px 10px 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 7.5em; overflow: hidden; }
