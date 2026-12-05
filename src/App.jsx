@@ -4,6 +4,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react';
 import { api, bridge, prefs, setUnauthorizedHandler } from './api.js';
 import { DEFAULT_DOCK, DockSettingsModal, isSameList, normalizeDock } from './DockSettings.jsx';
 import { ActionInboxModal, GlobalSearchModal } from './GlobalCommandHub.jsx';
+import ReliabilityLight, { useReliability } from './components/ReliabilityLight.jsx';
 import { LANGS, store, useI18n } from './i18n.jsx';
 import { NotificationsProvider, useNotifications } from './notifications.jsx';
 import { ErrorBoundary, IconButton, Sheet, haptic, refreshAll, useTheme } from './ui.jsx';
@@ -353,7 +354,7 @@ function ToolsClosedDot({ navStatus }) {
 }
 
 // Pages + appearance + account. Root of the "Mais" tab, and also the sheet behind the avatar.
-function MoreList({ me, page, go, install, logout, onClose, dock, morePages, openDockSettings, openSearch, openInbox, inboxCount, navStatus }) {
+function MoreList({ me, page, go, install, logout, onClose, dock, morePages, openDockSettings, openSearch, openInbox, inboxCount, navStatus, relCount = 0, relSev = 'warn' }) {
   const { t } = useI18n();
   const notif = useNotifications();
   const [sysView, setSysView] = useState(false);
@@ -465,9 +466,9 @@ function MoreList({ me, page, go, install, logout, onClose, dock, morePages, ope
             <b>{t('nav.g.system')}</b>
             <small className="muted ellipsis">{t('nav.systemSub')}</small>
           </span>
-          <span className={'nav-sys-pill ' + (navStatus?.offline ? 'err' : 'ok')}>
-            <span className={'nav-dot ' + (navStatus?.offline ? 'err' : 'ok')} />
-            {navStatus?.offline ? t('nav.systemOffline') : 'ok'}
+          <span className={'nav-sys-pill ' + (navStatus?.offline ? 'err' : relCount ? relSev : 'ok')}>
+            <span className={'nav-dot ' + (navStatus?.offline ? 'err' : relCount ? relSev : 'ok')} />
+            {navStatus?.offline ? t('nav.systemOffline') : relCount ? String(relCount) : 'ok'}
           </span>
           <ChevronRight size={17} className="chev" />
         </button>
@@ -641,6 +642,9 @@ export default function App() {
   const [pinnedNav, setPinnedNav] = useState(() => readPinnedNav());
   const [toolsOpen, setToolsOpen] = useState(() => readBoolPref('acp_nav_tools_open', true));
   const [sysOpen, setSysOpen] = useState(() => readBoolPref('acp_nav_sys_open', false));
+  const [rel, setRel] = useReliability(Boolean(authed));
+  const relCount = Array.isArray(rel.alerts) ? rel.alerts.length : 0;
+  const relSev = rel.alerts?.some?.((a) => a.severity === 'err') ? 'err' : 'warn';
   const [navStatus, setNavStatus] = useState({ running: 0, webRunning: 0, unread: 0, pendingPrompts: 0, inboxCount: 0, computerNeedsHuman: false, computerReason: '', computerRunning: false, openTickets: 0, offline: false });
 
   const togglePin = useCallback((id) => {
@@ -847,7 +851,7 @@ export default function App() {
       ? 'inbox'
       : nav.tab;
   const dockIndex = dock.indexOf(activeDockId);
-  const moreProps = { me, page, go, install, logout, dock, morePages, openDockSettings: () => setDockModal(true), openSearch: () => { setInboxOpen(false); setSearchOpen(true); }, openInbox: () => { setSearchOpen(false); setInboxOpen(true); }, inboxCount: navStatus.inboxCount, navStatus };
+  const moreProps = { me, page, go, install, logout, dock, morePages, openDockSettings: () => setDockModal(true), openSearch: () => { setInboxOpen(false); setSearchOpen(true); }, openInbox: () => { setSearchOpen(false); setInboxOpen(true); }, inboxCount: navStatus.inboxCount, navStatus, relCount, relSev };
   const renderScreen = (id, depth, isTop, cls, prev) => (
     <Screen key={id} id={id} depth={depth} isTop={isTop} active={tabOf(id) === nav.tab} cls={cls}
       backLabel={prev ? t('nav.' + prev) : ''} onBack={() => stackNav.pop()}
@@ -969,9 +973,9 @@ export default function App() {
               >
                 <ChevronRight size={14} className="nav-chev" />
                 <span className="grow">{t('nav.g.system')}</span>
-                <span className={'nav-sec-st ' + (navStatus.offline ? 'err' : 'ok')}>
-                  <span className={'nav-dot ' + (navStatus.offline ? 'err' : 'ok')} />
-                  {navStatus.offline ? t('nav.systemOffline') : t('nav.systemOk')}
+                <span className={'nav-sec-st ' + (navStatus.offline ? 'err' : relCount ? relSev : 'ok')}>
+                  <span className={'nav-dot ' + (navStatus.offline ? 'err' : relCount ? relSev : 'ok')} />
+                  {navStatus.offline ? t('nav.systemOffline') : relCount ? relCount + (relCount > 1 ? ' alertas' : ' alerta') : t('nav.systemOk')}
                 </span>
               </button>
               <div className={'nav-collap' + (sysOpen ? ' open' : '')} aria-hidden={!sysOpen}>
@@ -993,7 +997,8 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main">
+      <main className={'main' + (relCount ? ' has-sem' : '')}>
+        <ReliabilityLight data={rel} setData={setRel} />
         {tabs.filter((tab) => nav.visited.includes(tab) || tab === nav.tab).map((tab) => (
           <TabLayer key={tab} tab={tab} stack={nav.stacks[tab] || [tab]} active={tab === nav.tab} anim={nav.anim}
             onPop={() => stackNav.pop({ animated: false })} renderScreen={renderScreen} />

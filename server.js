@@ -538,6 +538,23 @@ app.post('/api/push/dispatch', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ---------- semáforo de confiabilidade (0cb331) ----------
+// Sempre 200: se a ponte ainda não tem /admin/reliability (404) ou está fora, devolve { available: false }
+// e o painel esconde o semáforo sem gerar erro de rede no console.
+app.get('/api/reliability', auth, async (req, res) => {
+  const off = { available: false, healthy: true, severity: 'ok', alerts: [], snoozed: [] };
+  res.setHeader('Cache-Control', 'no-store');
+  if (!BRIDGE_TOKEN) return res.json(off);
+  try {
+    const q = req.query.fresh ? '?fresh=1' : '';
+    const r = await fetch(BRIDGE_URL + '/admin/reliability' + q, { headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return res.json(off);
+    const data = await r.json();
+    if (!data || !Array.isArray(data.alerts)) return res.json(off);
+    res.json({ ...data, available: true });
+  } catch { res.json(off); }
+});
+
 // ---------- bridge /admin proxy (JSON and SSE) ----------
 app.all('/api/bridge/*', auth, async (req, res) => {
   if (!BRIDGE_TOKEN) return res.status(503).json({ error: 'BRIDGE_ADMIN_TOKEN não configurado no painel' });
