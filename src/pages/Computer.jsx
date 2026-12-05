@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2 } from 'lucide-react';
+import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, ChevronUp, Clock, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2 } from 'lucide-react';
 import { bridge } from '../api.js';
 import { store, useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, Modal, Sheet, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
@@ -222,6 +222,20 @@ function secretMatchesDomain(secret, domain) {
   const sd = extractDomain(raw) || raw.replace(/^www\./, '');
   if (!sd) return false;
   return domain === sd || domain.endsWith('.' + sd) || sd.endsWith('.' + domain);
+}
+
+function formatMmSs(totalSec) {
+  const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function parseTs(v) {
+  if (!v) return 0;
+  if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? v : v * 1000;
+  const t = Date.parse(String(v));
+  return Number.isFinite(t) ? t : 0;
 }
 
 function VaultListContent({ secrets, currentDomain, busy, onFill, autoFocus = true }) {
@@ -481,6 +495,9 @@ export default function Computer() {
   const [hudOpen, setHudOpen] = useState(true);
   const [hudPinned, setHudPinned] = useState(false);
   const [hudPop, setHudPop] = useState(null); // null | 'vault'
+  const [needFilled, setNeedFilled] = useState(false);
+  const [needTick, setNeedTick] = useState(() => Date.now());
+  const needLocalStartRef = useRef(0);
   const popWrapRef = useRef(null);
   const hudTimerRef = useRef(null);
   const hudWrapRef = useRef(null);
@@ -888,11 +905,57 @@ export default function Computer() {
     setHudPop(null);
     setMobileSheet(null);
     const r = await run('fill', () => bridge.computerFillLogin({ name: secret.name }), 'Credenciais preenchidas sem expor a senha');
-    if (r) tl.reload(true);
+    if (r) {
+      if (needs) setNeedFilled(true);
+      tl.reload(true);
+    }
   };
+
+  useEffect(() => {
+    if (!needs) {
+      setNeedFilled(false);
+      needLocalStartRef.current = 0;
+      return undefined;
+    }
+    if (!needLocalStartRef.current) needLocalStartRef.current = Date.now();
+    setNeedTick(Date.now());
+    const id = setInterval(() => setNeedTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [needs]);
 
   const hudVisible = isFullscreen && (hudOpen || hudPinned || Boolean(hudPop) || Boolean(needs));
   const topSuggestedSecret = suggestedSecrets[0] || null;
+
+  const needInfo = useMemo(() => {
+    if (!needs) return null;
+    const nh = d?.needsHuman || {};
+    const startedAt = parseTs(nh.since || nh.at || nh.startedAt || nh.createdAt) || needLocalStartRef.current || needTick;
+    const elapsedSec = Math.max(0, Math.floor((needTick - startedAt) / 1000));
+    const expiresAt = parseTs(nh.expiresAt || nh.deadline);
+    const limitSec = Number(nh.timeoutSec || nh.limitSec || 0) || (expiresAt > startedAt ? Math.round((expiresAt - startedAt) / 1000) : 0);
+    const remainingSec = expiresAt > 0
+      ? Math.max(0, Math.floor((expiresAt - needTick) / 1000))
+      : (limitSec > 0 ? Math.max(0, limitSec - elapsedSec) : null);
+    const progressPct = limitSec > 0 ? Math.min(100, Math.max(0, (elapsedSec / limitSec) * 100)) : null;
+    const hasVaultStep = Boolean(topSuggestedSecret);
+    const totalSteps = hasVaultStep ? 3 : 2;
+    const step = !human ? 1 : (hasVaultStep && !needFilled ? 2 : totalSteps);
+    const steps = hasVaultStep
+      ? ['Assumir controle', 'Preencher do Cofre', 'Já fiz, devolver ao bot']
+      : ['Assumir controle', 'Já fiz, devolver ao bot'];
+    return {
+      reason: nh.reason || t('comp.needsYou'),
+      bot: nh.bot || nh.botName || '',
+      chatTitle: nh.chatTitle || '',
+      elapsedSec,
+      remainingSec,
+      progressPct,
+      hasVaultStep,
+      totalSteps,
+      step,
+      steps,
+    };
+  }, [needs, d?.needsHuman, needTick, topSuggestedSecret, human, needFilled, t]);
 
   const screen = (
     <div
@@ -1025,29 +1088,36 @@ export default function Computer() {
                   </button>
                 </div>
 
-                {needs && (
-                  <div className="comp-fs-need" role="alert" data-fs-need="1">
+                {needs && needInfo && (
+                  <div className="comp-fs-need" role="alert" data-fs-need="1" data-need-step={needInfo.step}>
                     <span className="comp-fs-need-ic"><AlertTriangle size={15} /></span>
                     <div className="grow" style={{ minWidth: 0 }}>
-                      <b className="ellipsis" style={{ display: 'block' }}>{d.needsHuman.reason || t('comp.needsYou')}</b>
+                      <b className="ellipsis" style={{ display: 'block' }}>{needInfo.reason}</b>
+                      <div className="comp-fs-need-meta">
+                        <span>Esperando há {formatMmSs(needInfo.elapsedSec)}</span>
+                        {needInfo.remainingSec !== null && <span>· expira em {formatMmSs(needInfo.remainingSec)}</span>}
+                        <span>· passo {needInfo.step}/{needInfo.totalSteps}</span>
+                      </div>
                     </div>
-                    {!human ? (
-                      <button type="button" className="comp-tbtn pri press" disabled={busy === 'ctrl'} onClick={toggleControl}>
+                    {needInfo.step === 1 ? (
+                      <button type="button" className="comp-tbtn pri press" disabled={busy === 'ctrl'} onClick={toggleControl} data-need-cta="take">
                         <Hand size={14} /><span>{t('comp.takeControl')}</span>
                       </button>
-                    ) : (
+                    ) : (needInfo.hasVaultStep && needInfo.step === 2 && topSuggestedSecret) ? (
                       <>
-                        {topSuggestedSecret && (
-                          <button type="button" className="comp-tbtn pri press" disabled={busy === 'fill'} onClick={() => fillFromVault(topSuggestedSecret, true)}>
-                            <KeyRound size={14} /><span>Preencher {topSuggestedSecret.label || topSuggestedSecret.name}</span>
-                          </button>
-                        )}
-                        <button type="button" className="comp-tbtn ok press" disabled={busy === 'res'} onClick={() => resolveHuman('done')}>
-                          <Check size={14} /><span>Concluí, devolver</span>
+                        <button type="button" className="comp-tbtn pri press" disabled={busy === 'fill'} onClick={() => fillFromVault(topSuggestedSecret, true)} data-need-cta="fill">
+                          <KeyRound size={14} /><span>Preencher {topSuggestedSecret.label || topSuggestedSecret.name}</span>
+                        </button>
+                        <button type="button" className="comp-tbtn press" onClick={() => setNeedFilled(true)} data-need-cta="manual">
+                          <span>Digitar</span>
                         </button>
                       </>
+                    ) : (
+                      <button type="button" className="comp-tbtn ok press" disabled={busy === 'res'} onClick={() => resolveHuman('done')} data-need-cta="done">
+                        <Check size={14} /><span>Já fiz, devolver ao bot</span>
+                      </button>
                     )}
-                    <button type="button" className="comp-tbtn icon press" title={t('comp.skip')} aria-label={t('comp.skip')} disabled={busy === 'res'} onClick={() => resolveHuman('skip')}>
+                    <button type="button" className="comp-tbtn icon press" title={t('comp.skip')} aria-label={t('comp.skip')} disabled={busy === 'res'} onClick={() => resolveHuman('skip')} data-need-cta="skip">
                       <SkipForward size={14} />
                     </button>
                   </div>
@@ -1066,16 +1136,108 @@ export default function Computer() {
       )}
     </div>
   );
-  const needBanner = needs && (
-    <div className="banner warn computer-need-banner">
-      <AlertTriangle size={18} />
-      <div className="grow">
-        <b>{t('comp.needsYou')}</b>
-        <div className="small">{d.needsHuman.reason}</div>
+  const needBanner = needs && needInfo && (
+    mobile ? (
+      <div className="computer-need-banner comp-mneed" role="alert" data-need-banner="mobile" data-need-step={needInfo.step}>
+        <div className="comp-mneed-top">
+          <span className="comp-need-ic sm"><AlertTriangle size={16} /></span>
+          <div className="grow" style={{ minWidth: 0 }}>
+            <b>{t('comp.needsYou')}</b>
+            <div className="comp-need-why">{needInfo.reason}</div>
+            <div className="comp-mneed-tm">
+              <Clock size={12} />
+              <span>Esperando há {formatMmSs(needInfo.elapsedSec)}</span>
+              {needInfo.remainingSec !== null && <span>· expira em {formatMmSs(needInfo.remainingSec)}</span>}
+              <span>· passo {needInfo.step}/{needInfo.totalSteps}</span>
+            </div>
+          </div>
+        </div>
+        {needInfo.progressPct !== null && (
+          <div className="comp-need-bar full"><i style={{ width: `${needInfo.progressPct}%` }} /></div>
+        )}
+        <div className="comp-mneed-ctas">
+          {needInfo.step === 1 ? (
+            <button type="button" className="comp-tbtn pri press" disabled={busy === 'ctrl'} onClick={toggleControl} data-need-cta="take">
+              <Hand size={15} /><span>{t('comp.takeControl')}</span>
+            </button>
+          ) : (needInfo.hasVaultStep && needInfo.step === 2 && topSuggestedSecret) ? (
+            <>
+              <button type="button" className="comp-tbtn pri press" disabled={busy === 'fill'} onClick={() => fillFromVault(topSuggestedSecret, true)} data-need-cta="fill">
+                <KeyRound size={15} /><span>Preencher {topSuggestedSecret.label || topSuggestedSecret.name}</span>
+              </button>
+              <button type="button" className="comp-tbtn press" onClick={() => setNeedFilled(true)} data-need-cta="manual">
+                <span>Digitar</span>
+              </button>
+            </>
+          ) : (
+            <button type="button" className="comp-tbtn ok press" disabled={busy === 'res'} onClick={() => resolveHuman('done')} data-need-cta="done">
+              <Check size={15} /><span>Já fiz, devolver ao bot</span>
+            </button>
+          )}
+          <button type="button" className="comp-tbtn icon press" title={t('comp.skip')} aria-label={t('comp.skip')} disabled={busy === 'res'} onClick={() => resolveHuman('skip')} data-need-cta="skip">
+            <SkipForward size={15} />
+          </button>
+        </div>
       </div>
-      <Btn icon={Check} className="small" disabled={busy === 'res'} onClick={() => resolveHuman('done')}>{t('comp.imDone')}</Btn>
-      <Btn icon={SkipForward} className="ghost small" disabled={busy === 'res'} onClick={() => resolveHuman('skip')}>{t('comp.skip')}</Btn>
-    </div>
+    ) : (
+      <div className="computer-need-banner comp-need-guided" role="alert" data-need-banner="desktop" data-need-step={needInfo.step}>
+        <span className="comp-need-ic"><AlertTriangle size={20} /></span>
+        <div className="comp-need-main">
+          <b>{t('comp.needsYou')}</b>
+          <div className="comp-need-why">
+            {needInfo.reason}
+            {currentDomain && <> em <code className="mono">{currentDomain}</code></>}
+            {needInfo.bot && <> · pedido por <b>{needInfo.bot}</b></>}
+            {needInfo.chatTitle && <> no chat "{needInfo.chatTitle}"</>}
+          </div>
+          <div className="comp-need-tm">
+            <Clock size={13} />
+            <span>Esperando há <span>{formatMmSs(needInfo.elapsedSec)}</span></span>
+            {needInfo.progressPct !== null && (
+              <span className="comp-need-bar"><i style={{ width: `${needInfo.progressPct}%` }} /></span>
+            )}
+            {needInfo.remainingSec !== null && (
+              <span className="muted">expira em <span>{formatMmSs(needInfo.remainingSec)}</span></span>
+            )}
+          </div>
+        </div>
+        <div className="comp-need-ctas">
+          {needInfo.step === 1 ? (
+            <button type="button" className="comp-tbtn pri press" disabled={busy === 'ctrl'} onClick={toggleControl} data-need-cta="take">
+              <Hand size={15} /><span>{t('comp.takeControl')}</span>
+            </button>
+          ) : (needInfo.hasVaultStep && needInfo.step === 2 && topSuggestedSecret) ? (
+            <>
+              <button type="button" className="comp-tbtn pri press" disabled={busy === 'fill'} onClick={() => fillFromVault(topSuggestedSecret, true)} data-need-cta="fill">
+                <KeyRound size={15} /><span>Preencher {topSuggestedSecret.label || topSuggestedSecret.name}</span>
+              </button>
+              <button type="button" className="comp-tbtn press" onClick={() => setNeedFilled(true)} data-need-cta="manual">
+                <span>Digitar eu mesmo</span>
+              </button>
+            </>
+          ) : (
+            <button type="button" className="comp-tbtn ok press" disabled={busy === 'res'} onClick={() => resolveHuman('done')} data-need-cta="done">
+              <Check size={15} /><span>Já fiz, devolver ao bot</span>
+            </button>
+          )}
+          <button type="button" className="comp-tbtn icon press" title={t('comp.skip')} aria-label={t('comp.skip')} disabled={busy === 'res'} onClick={() => resolveHuman('skip')} data-need-cta="skip">
+            <SkipForward size={15} />
+          </button>
+        </div>
+        <div className="comp-need-steps">
+          {needInfo.steps.map((lbl, idx) => {
+            const num = idx + 1;
+            const cls = num < needInfo.step ? 'done' : num === needInfo.step ? 'cur' : '';
+            return (
+              <span key={lbl} className={'comp-need-step ' + cls}>
+                <span className="comp-need-step-n">{num < needInfo.step ? <Check size={12} /> : num}</span>
+                <span>{lbl}</span>
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    )
   );
 
   const frames = tl.data || [];

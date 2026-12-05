@@ -4201,3 +4201,70 @@ html.comp-in-fs .dock, html.comp-in-fs .topbar { opacity: 0; pointer-events: non
   font-size: 16px; color: var(--text); padding: 0; box-shadow: none;
 }
 .comp-mgrp { margin-top: 2px; }
+
+/* ---------- Onda 1 (c5deec): Fluxo guiado de intervenção need-human ---------- */
+.comp-need-guided {
+  border-radius: 18px; padding: 14px 16px; margin-bottom: 4px;
+  background: color-mix(in srgb, var(--warn) 14%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 42%, transparent);
+  display: grid; grid-template-columns: auto 1fr auto; gap: 6px 14px; align-items: center;
+}
+.comp-need-ic {
+  width: 38px; height: 38px; border-radius: 12px; background: var(--warn); color: #fff;
+  display: inline-grid; place-items: center; flex: none;
+}
+.comp-need-ic.sm { width: 30px; height: 30px; border-radius: 9px; }
+.comp-need-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.comp-need-main b { font-size: 15px; line-height: 1.25; }
+.comp-need-why { font-size: 13.5px; line-height: 1.35; }
+.comp-need-tm {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 12.5px; color: var(--warn-ink); font-weight: 600;
+  font-variant-numeric: tabular-nums; margin-top: 2px;
+}
+.comp-need-bar {
+  flex: 1; min-width: 80px; max-width: 220px; height: 5px; border-radius: 3px;
+  background: color-mix(in srgb, var(--warn) 25%, transparent); overflow: hidden; display: inline-block;
+}
+.comp-need-bar.full { max-width: none; width: 100%; margin-top: 8px; display: block; }
+.comp-need-bar > i {
+  display: block; height: 100%; background: var(--warn); border-radius: 3px;
+  transition: width 1s linear;
+}
+.comp-need-ctas {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
+}
+.comp-need-steps {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 6px; padding-top: 6px; border-top: .5px solid color-mix(in srgb, var(--warn) 24%, transparent);
+}
+.comp-need-step {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600;
+  color: var(--muted); padding: 3px 10px 3px 4px; border-radius: 999px;
+}
+.comp-need-step-n {
+  width: 21px; height: 21px; border-radius: 50%; display: inline-grid; place-items: center;
+  background: var(--sunken); font-size: 11.5px; flex: none;
+}
+.comp-need-step.done { color: var(--ok-ink); }
+.comp-need-step.done .comp-need-step-n { background: var(--ok); color: #fff; }
+.comp-need-step.cur { color: var(--text); background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, .08); }
+.comp-need-step.cur .comp-need-step-n { background: var(--accent); color: #fff; }
+.comp-mneed {
+  border-radius: 16px; padding: 12px; margin-bottom: 0;
+  background: color-mix(in srgb, var(--warn) 14%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 42%, transparent);
+}
+.comp-mneed-top { display: flex; gap: 10px; align-items: flex-start; }
+.comp-mneed-tm {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+  font-size: 12px; color: var(--warn-ink); font-weight: 600;
+  font-variant-numeric: tabular-nums; margin-top: 3px;
+}
+.comp-mneed-ctas { display: flex; gap: 6px; margin-top: 10px; }
+.comp-mneed-ctas .comp-tbtn:not(.icon) { flex: 1; min-height: 42px; }
+.comp-mneed-ctas .comp-tbtn.icon { width: 42px; min-height: 42px; }
+.comp-fs-need-meta {
+  display: flex; gap: 5px; flex-wrap: wrap; font-size: 11.5px;
+  color: var(--warn-ink); font-weight: 600; font-variant-numeric: tabular-nums;
+}
