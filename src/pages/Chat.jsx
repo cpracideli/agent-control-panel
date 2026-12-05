@@ -13,9 +13,10 @@ import { BotAvatar, BotSelect } from './Bots.jsx';
 import CameraCapture from './CameraCapture.jsx';
 import { provName } from '../prov.js';
 import { ProvIcon, ProvMark } from '../ProvIcon.jsx';
-import { Disclosure, LongPressButton, openContextMenu, useLongPress, useScreen } from '../native.jsx';
+import { Disclosure, LongPressButton, openContextMenu, useIsMobile, useLongPress, useScreen } from '../native.jsx';
 import CaptureModal, { CAPTURE_KINDS } from '../components/CaptureModal.jsx';
 import CallSummaryCard from '../components/CallSummaryCard.jsx';
+import { MuseCompactSlot, MuseStage, derivePresenceState, readPresenceMode, savePresenceMode } from '../components/MusePresence.jsx';
 import { openDocument, openImage } from '../viewer.jsx';
 import ChannelMark from '../components/ChannelMark.jsx';
 import { MoveToProjectSheet, ProjectContextSheet, ProjectFormModal, ProjectTile } from '../components/ProjectParts.jsx';
@@ -1561,7 +1562,7 @@ function summarizeChatModel(chat, providers) {
   return [prov.name, modelLabel, effort].filter(Boolean).join(' · ');
 }
 
-function DesktopBotProjectMenu({ info, activeBot, bots, activeProject, activeBranch, lockHint, open, onToggle, onClose, onSelectBot, onOpenProject, onMoveProject }) {
+function DesktopBotProjectMenu({ info, activeBot, bots, activeProject, activeBranch, lockHint, hideAvatar = false, open, onToggle, onClose, onSelectBot, onOpenProject, onMoveProject }) {
   const { t } = useI18n();
   const wrapRef = useRef(null);
   useEffect(() => {
@@ -1585,9 +1586,17 @@ function DesktopBotProjectMenu({ info, activeBot, bots, activeProject, activeBra
         onClick={onToggle}
         title={activeProject ? `${botName} · ${activeProject.name}` : botName}
       >
-        <span className="chat-botsel-av">
-          {activeBot ? <BotAvatar bot={activeBot} size={24} /> : <Bot size={14} />}
-        </span>
+        {hideAvatar ? (
+          <span
+            className="chat-botsel-dot"
+            style={{ background: activeBot?.color || 'var(--accent)', '--muse-color': activeBot?.color || 'var(--accent)' }}
+            aria-hidden="true"
+          />
+        ) : (
+          <span className="chat-botsel-av">
+            {activeBot ? <BotAvatar bot={activeBot} size={24} /> : <Bot size={14} />}
+          </span>
+        )}
         <span className="chat-botsel-name ellipsis">{botName}</span>
         {activeProject && (
           <span className="chat-botsel-sub ellipsis">
@@ -2188,6 +2197,13 @@ export default function Chat({ openMore, me }) {
   const [botDdOpen, setBotDdOpen] = useState(false);
   const [listHidden, setListHiddenState] = useState(() => store.get('acp_chatlist_hidden') === '1');
   const toggleListHidden = () => setListHiddenState((h) => { store.set('acp_chatlist_hidden', h ? '0' : '1'); return !h; });
+  const mobile = useIsMobile();
+  const [presenceMode, setPresenceModeState] = useState(() => readPresenceMode());
+  const setPresenceMode = useCallback((nextMode) => {
+    const clean = nextMode === 'compact' ? 'compact' : 'muse';
+    savePresenceMode(clean);
+    setPresenceModeState(clean);
+  }, []);
   const deskShortcutsRef = useRef({});
   useEffect(() => {
     const onKey = (e) => {
@@ -2967,6 +2983,13 @@ export default function Chat({ openMore, me }) {
   const sessNote = sessionNotice(sessChat);
   const lockHint = isSessionLocked(sessChat) ? t('chat.liveLockHint', { c: channelLabel(chatChannel(sessChat)) }) : '';
   const activeBot = botsById[info?.bot || 'default'] || botsById.default || (botsL.data || []).find((b) => b.isDefault) || null;
+  const presenceBot = (live?.bot && botsById[live.bot]) || activeBot;
+  const presence = useMemo(
+    () => derivePresenceState({ live, sending, botsById, activeBot: presenceBot }),
+    [live, sending, botsById, presenceBot],
+  );
+  const showPresence = Boolean(presenceBot);
+  const effectivePresenceMode = showPresence ? presenceMode : 'none';
   const activeProject = useMemo(() => {
     const pid = sessChat?.projectId || info?.projectId || '';
     if (!pid) return null;
@@ -3408,12 +3431,27 @@ export default function Chat({ openMore, me }) {
         return null;
       })()}
 
-      <section className="chat-main" ref={mainRef}>
+      <section
+        className="chat-main"
+        ref={mainRef}
+        data-presence-mode={effectivePresenceMode}
+        data-bot-state={presence.state}
+        style={presenceBot?.color ? { '--muse-color': presenceBot.color } : undefined}
+      >
         <div className="chat-scrim" onClick={() => setShowList(false)} />
         <header className="chat-head">
           <IconButton icon={Menu} className="ghost only-mobile nav-btn" label={t('chat.conversations')} onClick={() => setShowList((x) => !x)} />
           <IconButton icon={listHidden ? PanelLeftOpen : PanelLeftClose} className="ghost bare only-desktop list-toggle" label={(listHidden ? t('chat.showList') : t('chat.hideList')) + ' (⌘/Ctrl+B)'} aria-controls="chat-list" aria-expanded={!listHidden} onClick={toggleListHidden} />
           {listHidden && <IconButton icon={SquarePen} className="ghost bare only-desktop list-toggle" label={t('chat.new')} onClick={newChat} />}
+          {showPresence && presenceMode === 'compact' && (
+            <MuseCompactSlot
+              bot={presenceBot}
+              state={presence.state}
+              partnerBot={presence.partnerBot}
+              mobile={mobile}
+              onExpand={() => setPresenceMode('muse')}
+            />
+          )}
           <div className="chat-head-title">{sessNote && <ChannelMark channel={sessNote.channel} size={14} />}{info ? info.title : t('chat.new')}</div>
           {info && activeProject && (
             <button
@@ -3456,6 +3494,7 @@ export default function Chat({ openMore, me }) {
               activeProject={activeProject}
               activeBranch={activeBranch}
               lockHint={lockHint}
+              hideAvatar={showPresence}
               open={botDdOpen}
               onToggle={() => { setDeskMenuOpen(false); setBotDdOpen((v) => !v); }}
               onClose={() => setBotDdOpen(false)}
@@ -3510,6 +3549,16 @@ export default function Chat({ openMore, me }) {
             onDelete={() => remove(current)}
           />
         </header>
+        {showPresence && presenceMode === 'muse' && (
+          <MuseStage
+            bot={presenceBot}
+            state={presence.state}
+            partnerBot={presence.partnerBot}
+            runningTool={presence.runningTool}
+            mobile={mobile}
+            onCompact={() => setPresenceMode('compact')}
+          />
+        )}
         {showMsgSearch && (
           <div className="chat-search-bar">
             <label className="search grow"><Search size={14} /><input autoFocus value={msgSearch} onChange={(e) => setMsgSearch(e.target.value)} placeholder={t('chat.searchMsgs')} /></label>
@@ -3549,9 +3598,11 @@ export default function Chat({ openMore, me }) {
                 </>
               ) : (
                 <>
-                  {activeBot
-                    ? <BotAvatar bot={activeBot} size={64} className="chat-empty-avatar" />
-                    : <div className="hero-ic"><Bot size={28} /></div>}
+                  {!(showPresence && presenceMode === 'muse') && (
+                    activeBot
+                      ? <BotAvatar bot={activeBot} size={64} className="chat-empty-avatar" />
+                      : <div className="hero-ic"><Bot size={28} /></div>
+                  )}
                   <h2>{t('chat.emptyTitle')}</h2>
                   <p className="muted">{t('chat.emptyText')}</p>
                   <div className="suggest">

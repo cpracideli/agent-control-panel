@@ -582,6 +582,77 @@ app.get('/api/reliability', auth, async (req, res) => {
   } catch { res.json(off); }
 });
 
+// ---------- bot animated avatar video with byte Range support (Safari iOS / PWA) ----------
+const BOT_AVATAR_VIDEO_HEADERS = [
+  'content-type',
+  'content-length',
+  'content-range',
+  'accept-ranges',
+  'cache-control',
+  'etag',
+  'last-modified',
+  'x-content-type-options',
+];
+async function proxyBotAvatarVideo(req, res) {
+  if (!BRIDGE_TOKEN) return res.status(503).json({ error: 'BRIDGE_ADMIN_TOKEN não configurado no painel' });
+  const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+  const target = `${BRIDGE_URL}/admin/bots/${encodeURIComponent(req.params.id)}/avatar-video${qs}`;
+  const ctrl = new AbortController();
+  res.on('close', () => ctrl.abort());
+  try {
+    const hdrs = { Authorization: `Bearer ${BRIDGE_TOKEN}` };
+    const rangeHdr = req.get('range');
+    const inmHdr = req.get('if-none-match');
+    if (rangeHdr) hdrs.Range = rangeHdr;
+    if (inmHdr) hdrs['If-None-Match'] = inmHdr;
+    const r = await fetch(target, {
+      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+      headers: hdrs,
+      signal: ctrl.signal,
+    });
+    const status = r.status === 401 ? 502 : r.status;
+    for (const name of BOT_AVATAR_VIDEO_HEADERS) {
+      const v = r.headers.get(name);
+      if (v) res.setHeader(name, v);
+    }
+    if (!res.getHeader('x-content-type-options')) res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (status === 304 || status === 404 || status === 416 || req.method === 'HEAD') {
+      if (r.body) { try { await r.body.cancel(); } catch {} }
+      return res.status(status).end();
+    }
+    // Defensive Range slice if client asked for Range but upstream returned full 200 without Content-Range.
+    if (status === 200 && rangeHdr && !r.headers.get('content-range')) {
+      const buf = Buffer.from(await r.arrayBuffer());
+      const size = buf.length;
+      if (!res.getHeader('accept-ranges')) res.setHeader('Accept-Ranges', 'bytes');
+      const m = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHdr).trim());
+      if (m && (m[1] || m[2])) {
+        const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+        const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+        if (start >= size || start > end) {
+          res.removeHeader('content-length');
+          res.setHeader('Content-Range', `bytes */${size}`);
+          return res.status(416).end();
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        return res.end(buf.subarray(start, end + 1));
+      }
+      res.setHeader('Content-Length', String(size));
+      return res.status(200).end(buf);
+    }
+    res.status(status);
+    if (!r.body) return res.end();
+    Readable.fromWeb(r.body).on('error', () => { if (!res.writableEnded) res.end(); }).pipe(res);
+  } catch (e) {
+    if (ctrl.signal.aborted) return;
+    res.status(502).json({ error: 'Bridge inacessível: ' + (e.cause?.code || e.message) });
+  }
+}
+app.get('/api/bridge/bots/:id/avatar-video', auth, proxyBotAvatarVideo);
+app.head('/api/bridge/bots/:id/avatar-video', auth, proxyBotAvatarVideo);
+
 // ---------- bridge /admin proxy (JSON and SSE) ----------
 app.all('/api/bridge/*', auth, async (req, res) => {
   if (!BRIDGE_TOKEN) return res.status(503).json({ error: 'BRIDGE_ADMIN_TOKEN não configurado no painel' });

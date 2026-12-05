@@ -5,6 +5,7 @@ import { useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, Skeleton, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
 import { hashItemParts, itemHash, replaceHash, useHashItem } from '../lib/deepLink.js';
 import { AddButton, DetailSheet, Disclosure, HeaderActions, ListGroup, ListRow, openContextMenu, useIsMobile } from '../native.jsx';
+import BotAnimatedAvatar from '../components/BotAnimatedAvatar.jsx';
 
 const COLORS = ['#0a84ff', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#64d2ff', '#ffd60a', '#8e8e93'];
 const AUTO_OPTS = [['', 'Herdar'], ['on', 'Ligado'], ['off', 'Desligado']];
@@ -595,7 +596,9 @@ export default function Bots() {
   const detailSheet = sel && (
     <DetailSheet title={sel.name} onClose={closeDetail}
       header={<>
-        <BotAvatar bot={sel} size={72} />
+        <span className="bots-detail-orb">
+          <BotAnimatedAvatar bot={sel} size={76} state={runningBots.has(sel.id) ? 'thinking' : 'idle'} showStatusDot />
+        </span>
         <h2>{sel.name} {sel.isDefault && <Badge>{t('bots.default')}</Badge>}</h2>
         <p className="muted">{sel.description || t('bots.noDescription')}</p>
         <div className="row wrap center" style={{ gap: 6 }}><span className="hj-pill">{botTeam(sel)}</span>{runningBots.has(sel.id) && <span className="hj-live"><i aria-hidden />Ativo</span>}</div>

@@ -96,6 +96,16 @@ export const bridge = {
   deleteSchedule: (id) => del('/bridge/schedules/' + id),
   scheduleRuns: (id) => get('/bridge/schedules/' + id + '/runs'),
   bots: () => get('/bridge/bots'),
+  botAvatarVideoUrl: (bot) => {
+    const raw = typeof bot === 'string' ? bot : bot?.avatarVideo;
+    if (!raw || typeof raw !== 'string') return null;
+    const v = raw.trim();
+    if (!v) return null;
+    if (v.startsWith('/api/bridge/') || /^https?:\/\//i.test(v)) return v;
+    if (v.startsWith('/bots/')) return '/api/bridge' + v;
+    if (v.startsWith('/admin/')) return '/api/bridge/' + v.slice('/admin/'.length);
+    return null;
+  },
   botTemplates: () => get('/bridge/bots/templates'),
   botFromTemplate: (templateId, chatId) => post('/bridge/bots/from-template', { templateId, chatId }),
   botExport: (id) => get('/bridge/bots/' + encodeURIComponent(id) + '/export'),
