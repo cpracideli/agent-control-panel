@@ -1,16 +1,13 @@
 // Command center: bot cards that light up while running, today's timeline, and the live Trace Flow sub-tab.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarClock, CheckSquare, FileCode2, GitFork, Inbox, LayoutDashboard, ListTodo, MessageSquare, Sparkles, X, Zap } from 'lucide-react';
+import { CalendarClock, FileCode2, GitFork, LayoutGrid, MessageSquare, RefreshCw, Sparkles, X } from 'lucide-react';
 import { bridge } from '../api.js';
 import { useT } from '../i18n.jsx';
-import { Card, ErrorBox, useFmt, useLoad } from '../ui.jsx';
-import { BotAvatar } from './Bots.jsx';
+import { Card, ErrorBox, refreshAll, useLoad } from '../ui.jsx';
 import TraceFlow from './TraceFlow.jsx';
-import { itemHash } from '../lib/deepLink.js';
+import Hoje, { loadBriefing } from './Hoje.jsx';
 import { SYS_PROMPT_RE, buildTraceHash, parseTraceHash } from '../lib/traceTree.js';
 
-const sameDay = (iso) => iso && new Date(iso).toDateString() === new Date().toDateString();
-const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
 function parseCommandHash(raw = typeof window !== 'undefined' ? window.location.hash : '') {
   return parseTraceHash(raw);
@@ -26,52 +23,8 @@ function runLabel(run, task, act, chat) {
   return 'Em execução…';
 }
 
-function BotCard({ bot, entry, tickets, f, onInspectFlow }) {
-  const run = entry?.run;
-  const task = entry?.task;
-  const count = entry?.count || 0;
-  const on = Boolean(run);
-  const elapsed = run ? Math.max(0, Date.now() - run.started) : 0;
-  const botColor = typeof bot.color === 'string' && bot.color.trim() ? bot.color.trim() : '#0a84ff';
-  const body = (
-    <>
-      <span className="cc-avatar"><BotAvatar bot={bot} size={48} />{on && <i className="cc-dot" aria-label="em execução" />}</span>
-      <div className="cc-info">
-        <b className="ellipsis">{bot.name}</b>
-        <span className="muted small ellipsis">{on ? runLabel(run, task, entry.act, entry.chat) : (tickets ? `${tickets} no board` : 'ocioso')}</span>
-        {on && (
-          <span className="small cc-live ellipsis">
-            {f.dur(elapsed)}
-            {count > 1 ? ` · ${count} ativas` : ''}
-            {task?.cost ? ' · $' + task.cost.toFixed(2) : ''}
-          </span>
-        )}
-      </div>
-    </>
-  );
-  if (on && onInspectFlow) {
-    return (
-      <button
-        type="button"
-        className="cc-bot on cc-bot-btn press"
-        style={{ '--bot': botColor }}
-        title={`Abrir Fluxo ao Vivo de ${bot.name}`}
-        onClick={() => onInspectFlow(bot.id)}
-      >
-        {body}
-      </button>
-    );
-  }
-  return (
-    <div className={'cc-bot' + (on ? ' on' : '')} style={{ '--bot': botColor }}>
-      {body}
-    </div>
-  );
-}
-
-export default function Command() {
+export default function Command({ me }) {
   const t = useT();
-  const f = useFmt();
   const [route, setRoute] = useState(() => parseCommandHash());
   const [focusBotId, setFocusBotId] = useState('');
   const [flowRunning, setFlowRunning] = useState(null);
@@ -108,6 +61,7 @@ export default function Command() {
   const tickets = useLoad(() => bridge.tickets(), [], { interval: 20000 });
   const scheds = useLoad(() => bridge.schedules(), [], { interval: 30000 });
   const inbox = useLoad(() => bridge.inbox(), [], { interval: 20000, cacheKey: '/bridge/inbox' });
+  const briefing = useLoad(loadBriefing, [], { interval: 10 * 60000 });
 
   const taskList = Array.isArray(tasks.data) ? tasks.data : [];
   const running = ov.data?.running || [];
@@ -138,31 +92,7 @@ export default function Command() {
     }
     return m;
   }, [running, taskList, activity.data, chats.data]);
-  const openTickets = useMemo(() => {
-    const m = {};
-    for (const tk of Array.isArray(tickets.data) ? tickets.data : []) if (tk.status !== 'done') m[tk.bot] = (m[tk.bot] || 0) + 1;
-    return m;
-  }, [tickets.data]);
-
-  const events = useMemo(() => {
-    const ev = [];
-    for (const tk of taskList) {
-      if (sameDay(tk.created)) ev.push({ at: tk.created, kind: 'task', text: `${tk.botName || tk.bot} iniciou: ${tk.title}` });
-      if (tk.doneAt && sameDay(tk.doneAt)) ev.push({ at: tk.doneAt, kind: tk.status === 'error' ? 'err' : 'done', text: `${tk.botName || tk.bot} terminou: ${tk.title}${tk.cost ? ' · $' + tk.cost.toFixed(2) : ''}` });
-    }
-    for (const s of Array.isArray(scheds.data) ? scheds.data : []) {
-      const at = s.lastRunInfo?.at || s.lastRun;
-      if (sameDay(at)) ev.push({ at, kind: 'sched', text: `Rotina: ${s.description || s.id} (${s.lastStatus || 'ok'})` });
-    }
-    for (const tk of Array.isArray(tickets.data) ? tickets.data : []) if (sameDay(tk.updated)) ev.push({ at: tk.updated, kind: 'ticket', text: `Ticket ${tk.id}: ${tk.title.slice(0, 70)}` });
-    return ev.sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 40);
-  }, [taskList, scheds.data, tickets.data]);
-
-  const pending = Array.isArray(inbox.data) ? inbox.data : inbox.data?.items || [];
-  const icon = { task: Zap, done: CheckSquare, err: Zap, sched: CalendarClock, ticket: ListTodo };
   const botList = Array.isArray(bots.data) ? bots.data : [];
-  const activeBots = botList.filter((b) => Boolean(byBot[b.id]));
-  const idleBots = botList.filter((b) => !byBot[b.id]);
 
   const openTab = useCallback((nextTab, opts = {}) => {
     const nextTraceId = opts.traceId || '';
@@ -204,7 +134,7 @@ export default function Command() {
         className={route.tab === 'overview' ? 'on' : ''}
         onClick={() => openTab('overview')}
       >
-        <LayoutDashboard size={14} /> Visão Geral
+        <LayoutGrid size={14} /> Hoje
       </button>
       <button
         type="button"
@@ -243,91 +173,45 @@ export default function Command() {
   }
 
   return (
-    <div className="page">
-      <div className="cc-subtabs-row">{subTabs}</div>
+    <div className="page hj-page">
       <ErrorBox error={ov.error && 'Ponte: ' + ov.error} onRetry={() => ov.reload()} />
-      {!onboardDismissed && (
-        <Card
-          title={t('cc.onboardTitle')}
-          icon={Sparkles}
-          actions={<button type="button" className="ghost small" aria-label={t('common.close')} onClick={dismissOnboard}><X size={15} /></button>}
-        >
-          <div className="cc-onboard-grid">
-            <button type="button" className="group-row press" onClick={() => { window.location.hash = '#/chat'; }}>
-              <span className="row-ic ic-chat"><MessageSquare size={16} /></span>
-              <span className="grow"><b>{t('cc.onboardChat')}</b><small className="muted">{t('cc.onboardChatSub')}</small></span>
-            </button>
-            <button type="button" className="group-row press" onClick={() => { window.location.hash = '#/schedules'; }}>
-              <span className="row-ic ic-schedules"><CalendarClock size={16} /></span>
-              <span className="grow"><b>{t('cc.onboardRoutine')}</b><small className="muted">{t('cc.onboardRoutineSub')}</small></span>
-            </button>
-            <button type="button" className="group-row press" onClick={() => { window.location.hash = '#/dashboards'; }}>
-              <span className="row-ic ic-dashboards"><FileCode2 size={16} /></span>
-              <span className="grow"><b>{t('cc.onboardApp')}</b><small className="muted">{t('cc.onboardAppSub')}</small></span>
-            </button>
-          </div>
-        </Card>
-      )}
-      <div className="cc-head">
-        <button type="button" className="stat press" onClick={() => openTab('flow')}>
-          <small>{t('cc.running')}</small><b>{running.length}</b>
-        </button>
-        <button type="button" className="stat press" onClick={() => { window.location.hash = '#/inbox'; }}>
-          <small>{t('cc.pending')}</small><b>{pending.length}</b>
-        </button>
-        <button type="button" className="stat press" onClick={() => document.getElementById('cc-timeline')?.scrollIntoView({ behavior: 'smooth' })}>
-          <small>{t('cc.today')}</small><b>{events.length}</b>
-        </button>
-      </div>
-      <Card title="Bots" icon={Zap}>
-        {activeBots.length > 0 && (
-          <div className="cc-grid" style={{ marginBottom: idleBots.length ? 12 : 0 }}>
-            {activeBots.map((b) => (
-              <BotCard
-                key={b.id}
-                bot={b}
-                f={f}
-                entry={byBot[b.id]}
-                tickets={openTickets[b.id]}
-                onInspectFlow={(botId) => openTab('flow', { botId })}
-              />
-            ))}
-          </div>
+      <Hoje
+        me={me}
+        intro={!onboardDismissed && (
+          <Card
+            title={t('cc.onboardTitle')}
+            icon={Sparkles}
+            actions={<button type="button" className="ghost small" aria-label={t('common.close')} onClick={dismissOnboard}><X size={15} /></button>}
+          >
+            <div className="cc-onboard-grid">
+              <button type="button" className="group-row press" onClick={() => { window.location.hash = '#/chat'; }}>
+                <span className="row-ic ic-chat"><MessageSquare size={16} /></span>
+                <span className="grow"><b>{t('cc.onboardChat')}</b><small className="muted">{t('cc.onboardChatSub')}</small></span>
+              </button>
+              <button type="button" className="group-row press" onClick={() => { window.location.hash = '#/schedules'; }}>
+                <span className="row-ic ic-schedules"><CalendarClock size={16} /></span>
+                <span className="grow"><b>{t('cc.onboardRoutine')}</b><small className="muted">{t('cc.onboardRoutineSub')}</small></span>
+              </button>
+              <button type="button" className="group-row press" onClick={() => { window.location.hash = '#/dashboards'; }}>
+                <span className="row-ic ic-dashboards"><FileCode2 size={16} /></span>
+                <span className="grow"><b>{t('cc.onboardApp')}</b><small className="muted">{t('cc.onboardAppSub')}</small></span>
+              </button>
+            </div>
+          </Card>
         )}
-        {idleBots.length > 0 && (
-          <div className="cc-idle-grid">
-            {idleBots.map((b) => {
-              const botColor = typeof b.color === 'string' && b.color.trim() ? b.color.trim() : '#0a84ff';
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  className="cc-idle-chip press"
-                  style={{ '--bot': botColor }}
-                  title={`Abrir ${b.name}`}
-                  onClick={() => { window.location.hash = itemHash('bots', b.id); }}
-                >
-                  <span className="cc-avatar sm"><BotAvatar bot={b} size={24} /></span>
-                  <span className="ellipsis small"><b>{b.name}</b></span>
-                  {openTickets[b.id] > 0 && <span className="muted small">· {openTickets[b.id]}</span>}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {!botList.length && <p className="muted small">Carregando…</p>}
-      </Card>
-      <Card id="cc-timeline" title="Linha do tempo de hoje" icon={Inbox}>
-        {!events.length && <p className="muted small">Nada ainda hoje.</p>}
-        <ol className="cc-tl">
-          {events.map((e, i) => { const Ic = icon[e.kind] || Zap; return (
-            <li key={e.at + i} className={'cc-ev ' + e.kind} style={{ animationDelay: Math.min(i, 12) * 40 + 'ms' }}>
-              <span className="cc-ev-ic"><Ic size={13} /></span>
-              <time className="muted small">{hhmm(e.at)}</time>
-              <span>{e.text}</span>
-            </li>); })}
-        </ol>
-      </Card>
+        subTabs={<div className="hj-tabs">{subTabs}<button type="button" className="ghost small icon press" aria-label="Atualizar" title="Atualizar" onClick={() => refreshAll()}><RefreshCw size={15} /></button></div>}
+        briefing={briefing}
+        schedules={scheds.data}
+        inbox={inbox}
+        tickets={tickets}
+        bots={botList}
+        running={running}
+        byBot={byBot}
+        taskList={taskList}
+        loadingRuns={ov.loading && !ov.data}
+        runLabel={(e) => runLabel(e.run, e.task, e.act, e.chat)}
+        onFlow={(botId) => openTab('flow', botId ? { botId } : {})}
+      />
     </div>
   );
 }
