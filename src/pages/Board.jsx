@@ -5,6 +5,7 @@ import { useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
 import { AddButton, HeaderActions, ListGroup, ListRow, useIsMobile } from '../native.jsx';
 import { BotSelect, BotAvatar } from './Bots.jsx';
+import { hashItemParts, itemHash, replaceHash, useHashItem } from '../lib/deepLink.js';
 
 const STATUSES = ['todo', 'in_progress', 'review', 'blocked', 'done'];
 const PRIO_KIND = { low: 'muted', medium: 'ok', high: 'warn', urgent: 'err' };
@@ -263,6 +264,17 @@ export default function Board() {
   const list = tickets.data || [];
   const detail = detailId ? list.find((x) => x.id === detailId) : null;
 
+  // Deep link #/board/ID (Cmd+K, Inbox ou URL direta) abre o detalhe do ticket.
+  const [linked, clearLinked] = useHashItem('board');
+  useEffect(() => {
+    if (!linked || !tickets.data) return;
+    if (tickets.data.some((x) => x.id === linked[0])) setDetailId(linked[0]);
+    else { toast(t('bd.notFound'), 'err'); replaceHash('#/board'); }
+    clearLinked();
+  }, [linked, tickets.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openDetail = (id) => { setDetailId(id); replaceHash(itemHash('board', id)); };
+  const closeDetail = () => { setDetailId(null); if (hashItemParts('board').length) replaceHash('#/board'); };
+
   const mobile = useIsMobile();
   const runTicket = (tk) => run('run' + tk.id, () => bridge.runTicket(tk.id), t('bd.runStarted')).then(() => { tickets.reload(true); runner.reload(true); });
   const resumeTicket = (tk) => run('res' + tk.id, () => bridge.resumeTicket(tk.id), t('bd.resumed')).then(() => { tickets.reload(true); runner.reload(true); });
@@ -288,7 +300,7 @@ export default function Board() {
   const modals = (
     <>
       {form && <TicketForm initial={form} bots={bots.data} onClose={() => setForm(null)} onSaved={() => { tickets.reload(true); runner.reload(true); }} />}
-      {detail && <TicketDetail ticket={detail} onClose={() => setDetailId(null)} onEdit={(tk) => setForm(tk)} onChanged={() => { tickets.reload(true); runner.reload(true); }} />}
+      {detail && <TicketDetail ticket={detail} onClose={closeDetail} onEdit={(tk) => setForm(tk)} onChanged={() => { tickets.reload(true); runner.reload(true); }} />}
       {runnerModal && <BoardRunnerModal runner={runner.data} bots={bots.data} onClose={() => setRunnerModal(false)} onSaved={() => runner.reload(true)} />}
     </>
   );
@@ -317,7 +329,7 @@ export default function Board() {
                   title={<span className="ellipsis-2">{tk.title}</span>}
                   badges={<>{st !== 'done' && <Badge kind={PRIO_KIND[tk.priority] || 'muted'}>{t('bd.pr.' + tk.priority)}</Badge>}{tk.interrupted && <Badge kind="err">{t('bd.interrupted')}</Badge>}</>}
                   subtitle={'#' + tk.id + ' · ' + (tk.botName || t('bd.unassigned')) + ' · ' + f.ago(tk.updated) + ((tk.comments || []).length ? ' · 💬 ' + tk.comments.length : '')}
-                  onOpen={() => setDetailId(tk.id)}
+                  onOpen={() => openDetail(tk.id)}
                   swipe={[
                     tk.interrupted && !tk.running && { icon: RotateCcw, label: t('bd.resume'), kind: 'warn', disabled: busy === 'res' + tk.id, onClick: () => resumeTicket(tk) },
                     st === 'todo' && tk.bot && !tk.running && { icon: Play, label: t('bd.runWithBot'), kind: 'warn', disabled: busy === 'run' + tk.id, onClick: () => runTicket(tk) },
@@ -361,7 +373,7 @@ export default function Board() {
                 <div className="kanban-items">
                   {!col.length && <div className="muted small" style={{ padding: '12px 4px', textAlign: 'center' }}>—</div>}
                   {visible.map((tk) => (
-                    <div key={tk.id} className="kanban-card press" onClick={() => setDetailId(tk.id)}>
+                    <div key={tk.id} className="kanban-card press" onClick={() => openDetail(tk.id)}>
                       <div className="row between" style={{ gap: 6 }}>
                         <span className="mono muted small">#{tk.id}{tk.goal ? ' 🎯' : ''}</span>
                         <div className="row" style={{ gap: 4 }}>

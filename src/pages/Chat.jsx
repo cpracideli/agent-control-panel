@@ -2679,6 +2679,46 @@ export default function Chat({ openMore, me }) {
     setText('/' + sk.slug + ' ');
     inputRef.current?.focus();
   };
+  // Teclado no autocomplete de @bot e /skill: ↑/↓ movem, Enter/Tab escolhem, Esc fecha (até o texto mudar).
+  const [acIdx, setAcIdx] = useState(0);
+  const [acDismissed, setAcDismissed] = useState(null);
+  const acKind = mentionItems.length ? 'mention' : skillItems.length ? 'skill' : '';
+  const acItems = acKind === 'mention' ? mentionItems : acKind === 'skill' ? skillItems : [];
+  const acOpen = acItems.length > 0 && acDismissed !== text;
+  const acSel = acOpen ? Math.min(acIdx, acItems.length - 1) : -1;
+  useEffect(() => { setAcIdx(0); }, [acKind, mentionQuery, skillQuery]);
+  const acPopRef = useRef(null);
+  useEffect(() => {
+    if (acSel < 0) return;
+    acPopRef.current?.querySelector('[data-ac-idx="' + acSel + '"]')?.scrollIntoView({ block: 'nearest' });
+  }, [acSel]);
+  const acPick = (i) => {
+    const it = acItems[i];
+    if (!it) return;
+    if (acKind === 'mention') pickMention(it); else pickSkill(it);
+  };
+  const onAcKeyDown = (e) => {
+    if (!acOpen || e.nativeEvent.isComposing) return false;
+    const n = acItems.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setAcIdx((acSel + (e.key === 'ArrowDown' ? 1 : -1) + n) % n);
+      return true;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (e.shiftKey && e.key === 'Enter') return false;
+      e.preventDefault();
+      acPick(acSel);
+      return true;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setAcDismissed(text);
+      return true;
+    }
+    return false;
+  };
   const togglePin = async (c) => {
     try { await bridge.patchChat(c.id, { pinned: !c.pinned }); chats.reload(true); } catch (e) { toast(e.message, 'err'); }
   };
@@ -3131,10 +3171,12 @@ export default function Chat({ openMore, me }) {
                 </span>
               </div>
             ) : <>
-            {mentionItems.length > 0 && (
-              <div className="mention-pop" role="listbox">
-                {mentionItems.map((it) => (
-                  <button key={it.id} type="button" className="mention-item press" onClick={() => pickMention(it)}>
+            {acOpen && acKind === 'mention' && (
+              <div className="mention-pop" role="listbox" id="chat-ac-pop" ref={acPopRef}>
+                {mentionItems.map((it, i) => (
+                  <button key={it.id} type="button" id={'chat-ac-' + i} data-ac-idx={i} role="option" aria-selected={i === acSel}
+                    className={'mention-item press' + (i === acSel ? ' on' : '')} tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()} onMouseMove={() => i !== acSel && setAcIdx(i)} onClick={() => pickMention(it)}>
                     <span className="mention-ic">{it.id === 'todos' ? it.emoji : <BotAvatar bot={it} size={20} />}</span>
                     <b>{it.id === 'todos' ? '@todos' : it.name}</b>
                     {it.id !== 'todos' && <small className="muted">@{it.id}</small>}
@@ -3143,10 +3185,12 @@ export default function Chat({ openMore, me }) {
                 ))}
               </div>
             )}
-            {skillItems.length > 0 && (
-              <div className="mention-pop" role="listbox">
-                {skillItems.map((sk) => (
-                  <button key={sk.slug} type="button" className="mention-item press" onClick={() => pickSkill(sk)}>
+            {acOpen && acKind === 'skill' && (
+              <div className="mention-pop" role="listbox" id="chat-ac-pop" ref={acPopRef}>
+                {skillItems.map((sk, i) => (
+                  <button key={sk.slug} type="button" id={'chat-ac-' + i} data-ac-idx={i} role="option" aria-selected={i === acSel}
+                    className={'mention-item press' + (i === acSel ? ' on' : '')} tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()} onMouseMove={() => i !== acSel && setAcIdx(i)} onClick={() => pickSkill(sk)}>
                     <span className="mention-ic"><Wand2 size={15} /></span>
                     <b>/{sk.slug}</b>
                     <small className="muted">{sk.name}</small>
@@ -3161,7 +3205,9 @@ export default function Chat({ openMore, me }) {
               ref={inputRef} rows={Math.min(8, Math.max(1, text.split('\n').length))} value={text}
               placeholder={t('chat.placeholder')} aria-label={t('chat.placeholder')} enterKeyHint="send"
               onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia('(hover: hover)').matches) { e.preventDefault(); send(); } }}
+              aria-autocomplete={acItems.length ? 'list' : undefined} aria-controls={acOpen ? 'chat-ac-pop' : undefined}
+              aria-activedescendant={acSel >= 0 ? 'chat-ac-' + acSel : undefined}
+              onKeyDown={(e) => { if (onAcKeyDown(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia('(hover: hover)').matches) { e.preventDefault(); send(); } }}
             />
             </>}
             <div className="composer-bar">

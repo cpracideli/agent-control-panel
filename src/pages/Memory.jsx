@@ -1,6 +1,7 @@
 // Memory explorer: ai-memory wiki pages (per project) and Claude Code's own memory files (MEMORY.md + one .md per fact).
 // Browse, search, read, edit, delete, create, or hand a page to the agent with a suggestion.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { hashItemParts, replaceHash, useHashItem } from '../lib/deepLink.js';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import MemoryGraph from './MemoryGraph.jsx';
@@ -122,7 +123,7 @@ function Viewer({ title, meta, body, onEdit, onDelete, onSuggest, onClose }) {
   );
 }
 
-function AiMemory() {
+function AiMemory({ link, onLinkDone }) {
   const t = useT();
   const f = useFmt();
   const toast = useToast();
@@ -158,6 +159,20 @@ function AiMemory() {
     try { await mem.deletePage(project, p.path); toast(t('mem.deleted')); setOpen(null); pages.reload(true); } catch (e) { toast(e.message, 'err'); }
   };
   const pg = open?.page;
+  // Deep link #/memory/ai/<projeto>/<path> (Cmd+K busca semântica ou URL direta).
+  useEffect(() => {
+    if (!link) return;
+    const [proj, path] = link;
+    if (proj && proj !== project) setProject(proj);
+    if (path) {
+      setOpen({ path });
+      mem.page(proj || project, path)
+        .then((page) => setOpen((o) => o && o.path === path && { path, page }))
+        .catch((e) => { toast(e.message, 'err'); setOpen(null); replaceHash('#/memory'); });
+    }
+    onLinkDone();
+  }, [link]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeViewer = () => { setOpen(null); if (hashItemParts('memory').length) replaceHash('#/memory'); };
 
   return (
     <>
@@ -200,7 +215,7 @@ function AiMemory() {
           onSuggest={() => pg && setSuggesting({ source: 'ai-memory', label: pg.title, ref: `${project} / ${pg.path}`, content: pg.body_markdown })}
           onEdit={pg && (() => setEditing({ exists: true, path: pg.path, title: pg.title, kind: pg.kind, tier: pg.tier, pinned: pg.pinned, tags: (pg.frontmatter?.tags || []).join(', '), body: pg.body_markdown }))}
           onDelete={pg && (() => del(pg))}
-          onClose={() => setOpen(null)} />
+          onClose={closeViewer} />
       )}
       {editing && <Editor initial={editing} onSave={save} onClose={() => setEditing(null)} />}
       {suggesting && <SuggestSheet item={suggesting} onClose={() => setSuggesting(null)} />}
@@ -208,7 +223,7 @@ function AiMemory() {
   );
 }
 
-function LocalMemory() {
+function LocalMemory({ link, onLinkDone }) {
   const t = useT();
   const f = useFmt();
   const toast = useToast();
@@ -227,6 +242,15 @@ function LocalMemory() {
       toast(t('mem.saved')); setOpen(null); data.reload(true);
     } catch (e) { toast(e.message, 'err'); throw e; }
   };
+  // Deep link #/memory/local/<arquivo> (Cmd+K grupo Memórias ou URL direta).
+  useEffect(() => {
+    if (!link || !data.data) return;
+    const found = (data.data.items || []).find((x) => x.file === link[0]);
+    if (found) setOpen(found);
+    else { toast(t('mem.empty'), 'err'); replaceHash('#/memory'); }
+    onLinkDone();
+  }, [link, data.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeViewer = () => { setOpen(null); if (hashItemParts('memory').length) replaceHash('#/memory'); };
   const del = async (x) => {
     if (!(await confirm(t('mem.deleteConfirm', { n: x.name })))) return;
     try { await mem.deleteLocal(x.file); toast(t('mem.deletedLocal')); setOpen(null); data.reload(true); } catch (e) { toast(e.message, 'err'); }
@@ -267,7 +291,7 @@ function LocalMemory() {
           onSuggest={() => setSuggesting({ source: t('mem.localSource'), label: open.name, ref: open.file, content: open.raw })}
           onEdit={() => setEditing({ exists: true, file: open.file, raw: open.raw })}
           onDelete={() => del(open)}
-          onClose={() => setOpen(null)} />
+          onClose={closeViewer} />
       )}
       {editing && <Editor local initial={editing} onSave={save} onClose={() => setEditing(null)} />}
       {suggesting && <SuggestSheet item={suggesting} onClose={() => setSuggesting(null)} />}
@@ -277,7 +301,18 @@ function LocalMemory() {
 
 export default function Memory() {
   const t = useT();
-  const [tab, setTab] = useState('ai');
+  const [tab, setTab] = useState(() => {
+    const p = hashItemParts('memory')[0];
+    return p === 'local' || p === 'graph' ? p : 'ai';
+  });
+  // #/memory/ai/<proj>/<path> · #/memory/local/<arquivo> · #/memory/graph
+  const [linked, clearLinked] = useHashItem('memory');
+  useEffect(() => {
+    if (!linked) return;
+    if (['ai', 'local', 'graph'].includes(linked[0])) setTab(linked[0]);
+    if (linked[0] === 'graph' || linked.length < 2) clearLinked();
+  }, [linked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const link = linked && linked[0] === tab && linked.length > 1 ? linked.slice(1) : null;
   return (
     <div className="page">
       <div className="seg big mem-tabs">
@@ -285,7 +320,7 @@ export default function Memory() {
         <button type="button" className={tab === 'local' ? 'on' : ''} onClick={() => setTab('local')}><FileText size={14} /> {t('mem.local')}</button>
         <button type="button" className={tab === 'graph' ? 'on' : ''} onClick={() => setTab('graph')}><Network size={14} /> Grafo</button>
       </div>
-      {tab === 'ai' ? <AiMemory /> : tab === 'graph' ? <MemoryGraph /> : <LocalMemory />}
+      {tab === 'ai' ? <AiMemory link={link} onLinkDone={clearLinked} /> : tab === 'graph' ? <MemoryGraph /> : <LocalMemory link={link} onLinkDone={clearLinked} />}
     </div>
   );
 }
