@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, Check, ChevronDown, ChevronRight, ChevronUp, ClipboardPaste, Clock, Copy, CornerDownLeft, Delete, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2, WifiOff, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, Check, ChevronDown, ChevronRight, ChevronUp, ClipboardPaste, Clock, Copy, CornerDownLeft, Delete, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Minus, Monitor, MousePointer2, MousePointerClick, Move, PenTool, Pin, Play, Plus, Power, RefreshCw, Scan, Search, Send, ShieldCheck, SkipForward, Trash2, WifiOff, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { bridge } from '../api.js';
 import { store, useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, Modal, Sheet, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
@@ -236,6 +236,107 @@ function parseTs(v) {
   if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? v : v * 1000;
   const t = Date.parse(String(v));
   return Number.isFinite(t) ? t : 0;
+}
+
+const DEFAULT_ZOOM = { mode: 'fit', scale: 1, fitScale: 1, min: 0.25, max: 4 };
+
+function ZoomPointerControls({ zoom, pointerMode, human, mobile, onZoom, onPointerMode, compact = false }) {
+  const isFit = zoom.mode === 'fit';
+  const pct = Math.round((zoom.scale || 1) * 100);
+  const canOut = !isFit && (zoom.scale || 1) > (zoom.min || 0.25) + 0.01;
+  const canIn = (zoom.scale || 1) < (zoom.max || 4) - 0.01;
+
+  return (
+    <div className={'comp-zp-bar' + (compact ? ' compact' : '') + (mobile ? ' mobile' : '')} data-comp-zp="1" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="comp-zp-seg" role="group" aria-label="Modo de interação no canvas" data-zp-pointer-group="1">
+        <button
+          type="button"
+          className={'comp-zp-btn' + (pointerMode === 'touch' ? ' on' : '')}
+          aria-pressed={pointerMode === 'touch'}
+          disabled={!human}
+          onClick={() => onPointerMode('touch')}
+          aria-label="Modo Toque"
+          title="Toque / clique vai para a tela remota"
+          data-zp-mode="touch"
+        >
+          <MousePointer2 size={13} />
+          <span>Toque</span>
+        </button>
+        <button
+          type="button"
+          className={'comp-zp-btn' + (pointerMode === 'pan' ? ' on' : '')}
+          aria-pressed={pointerMode === 'pan'}
+          onClick={() => onPointerMode('pan')}
+          aria-label="Modo Pan"
+          title="Arrastar move a área ampliada e pinça faz zoom sem clicar no site"
+          data-zp-mode="pan"
+        >
+          <Move size={13} />
+          <span>Pan</span>
+        </button>
+        <button
+          type="button"
+          className={'comp-zp-btn' + (pointerMode === 'right' ? ' on warn' : '')}
+          aria-pressed={pointerMode === 'right'}
+          disabled={!human}
+          onClick={() => onPointerMode(pointerMode === 'right' ? 'touch' : 'right')}
+          aria-label="Clique direito"
+          title="Próximo toque/clique envia clique direito"
+          data-zp-mode="right"
+        >
+          <MousePointerClick size={13} />
+          <span>{compact ? 'Dir.' : 'Clique dir.'}</span>
+        </button>
+      </div>
+
+      <div className="comp-zp-seg" role="group" aria-label="Zoom do canvas" data-zp-zoom-group="1">
+        <button
+          type="button"
+          className="comp-zp-btn icon"
+          aria-label="Diminuir zoom"
+          title="Diminuir zoom (-)"
+          disabled={!canOut}
+          onClick={() => onZoom('out')}
+          data-zp-zoom="out"
+        >
+          <ZoomOut size={14} />
+        </button>
+        <button
+          type="button"
+          className={'comp-zp-btn' + (!isFit && Math.abs((zoom.scale || 1) - 1) < 0.04 ? ' on' : '')}
+          aria-pressed={!isFit && Math.abs((zoom.scale || 1) - 1) < 0.04}
+          title="Escala real 100%"
+          onClick={() => onZoom('100')}
+          data-zp-zoom="100"
+        >
+          <span>{isFit ? '100%' : `${pct}%`}</span>
+        </button>
+        <button
+          type="button"
+          className="comp-zp-btn icon"
+          aria-label="Aumentar zoom"
+          title="Aumentar zoom (+)"
+          disabled={!canIn}
+          onClick={() => onZoom('in')}
+          data-zp-zoom="in"
+        >
+          <ZoomIn size={14} />
+        </button>
+        <button
+          type="button"
+          className={'comp-zp-btn' + (isFit ? ' on' : '')}
+          aria-pressed={isFit}
+          aria-label="Ajustar à tela"
+          title="Ajustar à tela (0)"
+          onClick={() => onZoom('fit')}
+          data-zp-zoom="fit"
+        >
+          <Scan size={13} />
+          <span>Ajustar</span>
+        </button>
+      </div>
+    </div>
+  );
 }
 
 const SPECIAL_KEYS = [
@@ -648,6 +749,9 @@ export default function Computer() {
   const [viewportRect, setViewportRect] = useState(null);
   const [vncState, setVncState] = useState('connecting'); // 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'legacy'
   const [vncAttempt, setVncAttempt] = useState(1);
+  const [zoomState, setZoomState] = useState(DEFAULT_ZOOM);
+  const [pointerMode, setPointerMode] = useState('touch'); // 'touch' | 'pan' | 'right'
+  const [zoomSupported, setZoomSupported] = useState(false); // só quando o viewer novo (onda2) anuncia zoom
   const [sseState, setSseState] = useState('connecting'); // 'connecting' | 'ok' | 'error'
   const [cursor, setCursor] = useState(null);
   const [cursorBadge, setCursorBadge] = useState(null);
@@ -717,6 +821,20 @@ export default function Computer() {
     postViewer({ type: 'computer-state-request' });
   }, [postViewer]);
 
+  const zoomViewer = useCallback((action) => {
+    if (!['fit', '100', 'in', 'out'].includes(action)) return;
+    // O estado definitivo chega em computer-view-state; o otimista só evita o "atraso" visual do botão.
+    if (action === 'fit') setZoomState((z) => ({ ...z, mode: 'fit' }));
+    if (action === '100') setZoomState((z) => ({ ...z, mode: 'scale', scale: 1 }));
+    postViewer({ type: 'computer-zoom', action });
+  }, [postViewer]);
+
+  const setViewerPointerMode = useCallback((mode) => {
+    if (!['touch', 'pan', 'right'].includes(mode)) return;
+    setPointerMode(mode);
+    postViewer({ type: 'computer-pointer-mode', mode });
+  }, [postViewer]);
+
   const syncViewerControl = useCallback(() => {
     postViewer({ type: 'viewOnly', value: !human });
     if (human) postViewer({ type: 'computer-focus' });
@@ -761,10 +879,16 @@ export default function Computer() {
       setViewportRect(null);
       setVncState('connecting');
       setVncAttempt(1);
+      setZoomState(DEFAULT_ZOOM);
+      setPointerMode('touch');
+      setZoomSupported(false);
       vncProtocolSeenRef.current = false;
     } else {
       setVncState('connecting');
       setVncAttempt(1);
+      setZoomState(DEFAULT_ZOOM);
+      setPointerMode('touch');
+      setZoomSupported(false);
       vncProtocolSeenRef.current = false;
     }
   }, [running, viewerKey, clearVncTimers]);
@@ -849,6 +973,19 @@ export default function Computer() {
         if (msg.viewport && Number(msg.viewport.w) > 0 && Number(msg.viewport.h) > 0) {
           setViewportRect({ x: Number(msg.viewport.x) || 0, y: Number(msg.viewport.y) || 0, w: Number(msg.viewport.w), h: Number(msg.viewport.h) });
         }
+        if (msg.zoom && typeof msg.zoom === 'object') {
+          setZoomSupported(true);
+          setZoomState((prev) => ({
+            mode: msg.zoom.mode === 'scale' ? 'scale' : 'fit',
+            scale: Number(msg.zoom.scale) > 0 ? Number(msg.zoom.scale) : prev.scale,
+            fitScale: Number(msg.zoom.fitScale) > 0 ? Number(msg.zoom.fitScale) : prev.fitScale,
+            min: Number(msg.zoom.min) > 0 ? Number(msg.zoom.min) : prev.min,
+            max: Number(msg.zoom.max) > 0 ? Number(msg.zoom.max) : prev.max,
+          }));
+        }
+        if (msg.pointerMode === 'touch' || msg.pointerMode === 'pan' || msg.pointerMode === 'right') {
+          setPointerMode(msg.pointerMode);
+        }
         const att = Number(msg.attempt) || 1;
         setVncAttempt(att);
         if (msg.connected) {
@@ -892,6 +1029,14 @@ export default function Computer() {
             const errMsg = errMap[msg.error] || 'Não foi possível colar no navegador remoto';
             flashKbdFeedback(errMsg);
             toast(errMsg, 'err');
+          }
+          return;
+        }
+
+        if (msg.type === 'computer-pointer-ack') {
+          if (msg.ok && msg.action === 'right-click') {
+            toast('Clique direito enviado');
+            setPointerMode((cur) => (cur === 'right' ? 'touch' : cur));
           }
           return;
         }
@@ -1261,6 +1406,15 @@ export default function Computer() {
         if (e.key.toLowerCase() === 'f' && running) {
           e.preventDefault();
           fullscreen();
+        } else if (running && zoomSupported && (e.key === '+' || e.key === '=')) {
+          e.preventDefault();
+          zoomViewer('in');
+        } else if (running && zoomSupported && (e.key === '-' || e.key === '_')) {
+          e.preventDefault();
+          zoomViewer('out');
+        } else if (running && zoomSupported && e.key === '0') {
+          e.preventDefault();
+          zoomViewer('fit');
         } else if (e.key.toLowerCase() === 'h' && isFullscreen) {
           e.preventDefault();
           if (hudOpen && !hudPinned && !needs) {
@@ -1274,7 +1428,7 @@ export default function Computer() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [running, isFullscreen, hudOpen, hudPinned, hudPop, needs, cssFs, fullscreen, exitFullscreen, bumpHud, clearHudTimer]);
+  }, [running, isFullscreen, hudOpen, hudPinned, hudPop, needs, cssFs, fullscreen, exitFullscreen, bumpHud, clearHudTimer, zoomSupported, zoomViewer]);
 
   const fillFromVault = async (secret, isSuggested = false) => {
     if (!secret) return;
@@ -1350,6 +1504,18 @@ export default function Computer() {
     if (vncState === 'disconnected') return { kind: 'err', label: 'Desconectado', state: 'disconnected' };
     return { kind: 'ok', label: 'Conectado', state: 'legacy' };
   }, [running, vncState, fbSize.w, fbSize.h, vncAttempt]);
+
+  const zoomControls = (compact = false) => (running && zoomSupported ? (
+    <ZoomPointerControls
+      zoom={zoomState}
+      pointerMode={pointerMode}
+      human={human}
+      mobile={mobile}
+      compact={compact}
+      onZoom={zoomViewer}
+      onPointerMode={setViewerPointerMode}
+    />
+  ) : null);
 
   const sseAlert = sseState === 'error' && (
     <div className="comp-sse-alert" role="status" data-comp-sse-alert="1">
@@ -1509,6 +1675,8 @@ export default function Computer() {
                     <ChevronUp size={16} />
                   </button>
                 </div>
+
+                {zoomSupported && running && <div className="comp-fs-zp" data-fs-zp="1">{zoomControls(true)}</div>}
 
                 {needs && needInfo && (
                   <div className="comp-fs-need" role="alert" data-fs-need="1" data-need-step={needInfo.step}>
@@ -1741,6 +1909,7 @@ export default function Computer() {
               <Ellipsis size={19} />
             </button>
           </div>
+          {zoomControls(true)}
         </div>
 
         {running && human && kbdOpen && !isFullscreen && (
@@ -2004,8 +2173,9 @@ export default function Computer() {
               <span>{streamStatus.label}</span>
             </span>
             {currentDomain && <span className="muted small ellipsis">{currentDomain}</span>}
+            {zoomSupported && <span className="comp-statusbar-zp">{zoomControls(false)}</span>}
             {vncState === 'disconnected' && (
-              <button type="button" className="ghost small" style={{ marginLeft: 'auto', padding: '3px 9px' }} onClick={reconnectViewer}>
+              <button type="button" className="ghost small" style={{ marginLeft: zoomSupported ? 0 : 'auto', padding: '3px 9px' }} onClick={reconnectViewer}>
                 <RefreshCw size={12} /> Reconectar
               </button>
             )}

@@ -4382,3 +4382,62 @@ html.comp-in-fs .dock, html.comp-in-fs .topbar { opacity: 0; pointer-events: non
   margin-left: auto; font-size: 12px; font-weight: 600; color: var(--ok-ink);
   white-space: nowrap; padding: 0 6px; flex: none;
 }
+
+/* ---------- Onda 1 (1bbfa0): zoom/escala e modo Toque vs Pan ---------- */
+.comp-zp-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0;
+}
+.comp-zp-seg {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px;
+  background: var(--sunken); flex: none;
+}
+.comp-zp-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 28px; padding: 0 10px; border-radius: 999px; background: transparent;
+  color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap;
+  font-variant-numeric: tabular-nums; transition: background-color 140ms ease, color 140ms ease;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.comp-zp-btn.icon { width: 30px; padding: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .comp-zp-btn:hover:not(:disabled):not(.on) { background: var(--hover); color: var(--text); }
+}
+.comp-zp-btn:active:not(:disabled) { transform: scale(.96); }
+.comp-zp-btn:disabled { opacity: .38; cursor: not-allowed; }
+.comp-zp-btn.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .14), inset 0 0 0 .5px var(--line); }
+.comp-zp-btn.on.warn { background: var(--warn); color: #fff; }
+.comp-statusbar-zp { margin-left: auto; display: inline-flex; min-width: 0; }
+/* mobile: faixa colada sob a barra de ações do viewer */
+.comp-mview > .comp-zp-bar {
+  justify-content: space-between; padding: 6px 8px 8px; background: var(--card);
+  border-top: .5px solid var(--line); overflow-x: auto; scrollbar-width: none;
+}
+.comp-mview > .comp-zp-bar::-webkit-scrollbar { display: none; }
+.comp-zp-bar.mobile .comp-zp-btn { height: 32px; }
+.comp-zp-bar.mobile .comp-zp-btn.icon { width: 34px; }
+/* tela cheia: segunda pílula do HUD */
+.comp-fs-zp {
+  padding: 4px; border-radius: 999px; max-width: 100%; overflow-x: auto; scrollbar-width: none;
+  background: color-mix(in srgb, var(--card) 84%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 0 0 .5px var(--line), 0 16px 40px -8px rgba(0, 0, 0, .48);
+}
+.comp-fs-zp::-webkit-scrollbar { display: none; }
+.comp-fs-zp .comp-zp-seg { background: transparent; }
+/* retrato: Toque/Pan mantêm rótulo; Clique dir. e Ajustar viram ícone para caber tudo sem rolar */
+@media (max-width: 520px) {
+  .comp-zp-bar.compact { gap: 6px; }
+  .comp-zp-bar.compact .comp-zp-btn:not(.icon) { padding: 0 8px; }
+  .comp-zp-bar.compact .comp-zp-btn[data-zp-mode="right"] span,
+  .comp-zp-bar.compact .comp-zp-btn[data-zp-zoom="fit"] span { display: none; }
+  .comp-zp-bar.compact .comp-zp-btn[data-zp-mode="right"],
+  .comp-zp-bar.compact .comp-zp-btn[data-zp-zoom="fit"] { width: 34px; padding: 0; }
+}
+@media (max-width: 340px) {
+  .comp-zp-bar.compact .comp-zp-btn[data-zp-mode] span { display: none; }
+  .comp-zp-bar.compact .comp-zp-btn[data-zp-mode] { width: 34px; padding: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .comp-zp-btn { transition: none; }
+  .comp-zp-btn:active:not(:disabled) { transform: none; }
+}
