@@ -37,6 +37,9 @@
     <script>
       // Apply the saved theme before first paint (no flash).
       try { var t = localStorage.getItem('acp_theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+      // iOS wrapper apps (e.g. WebApp, WKWebView): no "Safari/" token and not a Home Screen web app.
+      // They have no blurred status-bar band, so the top bar can sit closer to the status bar.
+      try { var ua = navigator.userAgent; if (/iPhone|iPad|iPod/.test(ua) && !/Safari\//.test(ua) && navigator.standalone !== true) document.documentElement.classList.add('ios-wrapper'); } catch (e) {}
     </script>
   </head>
   <body>

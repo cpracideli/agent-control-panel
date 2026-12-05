@@ -3751,3 +3751,11 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
   }
   .topbar.collapsed::before { background: var(--bg) !important; }
 }
+
+/* iOS wrapper apps (WebApp): top bar 16pt higher, just under the Dynamic Island/status icons */
+@media (max-width: 820px) {
+  html.ios-wrapper .chat-head { padding-top: max(8px, calc(env(safe-area-inset-top) - 10px)) !important; }
+  html.ios-wrapper .chat-scroll { padding-top: calc(env(safe-area-inset-top) + 48px) !important; }
+  html.ios-wrapper .chat-list { padding-top: max(8px, calc(env(safe-area-inset-top) - 6px)) !important; }
+  html.ios-wrapper .topbar { padding-top: max(8px, calc(env(safe-area-inset-top) - 10px)) !important; min-height: calc(36px + env(safe-area-inset-top)) !important; }
+}
