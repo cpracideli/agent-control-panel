@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check, Copy, Download, ExternalLink, Eye, Globe, GraduationCap, Hand, History, KeyRound, Laptop, Maximize2, Monitor, MousePointer2, PenTool, Play, Plus, Power, RefreshCw, Send, SkipForward, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Camera, Check, ChevronRight, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Monitor, MousePointer2, PenTool, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2 } from 'lucide-react';
 import { bridge } from '../api.js';
 import { store, useT } from '../i18n.jsx';
-import { Badge, Btn, Card, ErrorBox, Field, Modal, useAction, useFmt, useLoad, useToast } from '../ui.jsx';
+import { Badge, Btn, Card, ErrorBox, Field, Modal, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
 import { imageLink, openImage } from '../viewer.jsx';
 import { ListGroup, Row, useIsMobile } from '../native.jsx';
 
@@ -128,7 +128,7 @@ function TeachModal({ currentUrl, onClose }) {
   );
 }
 
-function LocalBridgeCard() {
+function LocalBridgePanel({ embedded = false, onCount }) {
   const toast = useToast();
   const f = useFmt();
   const devs = useLoad(() => bridge.localDevices(), [], { interval: 10000 });
@@ -136,14 +136,20 @@ function LocalBridgeCard() {
   const [paired, setPaired] = useState(null);
   const [busy, run] = useAction();
 
+  useEffect(() => {
+    if (!onCount) return;
+    const list = devs.data || [];
+    onCount({ total: list.length, online: list.filter((d) => d.online).length });
+  }, [devs.data, onCount]);
+
   const pair = async (e) => {
     e.preventDefault();
     const r = await run('pair', () => bridge.localPair(name.trim() || 'Meu Computador'), 'Dispositivo pareado');
     if (r) { setPaired(r); setName(''); devs.reload(true); }
   };
 
-  return (
-    <Card title={`Meus Computadores — Local Bridge (${(devs.data || []).length})`} icon={Laptop}>
+  const inner = (
+    <>
       <p className="muted small" style={{ marginTop: 0 }}>
         Conecte seu Mac, Linux ou Windows pessoal (estilo OpenAI Dots) para os bots acessarem arquivos locais ou abrirem sites no seu navegador pessoal. Conexão revogável a qualquer momento.
       </p>
@@ -154,7 +160,7 @@ function LocalBridgeCard() {
       {paired && (
         <div className="trigger-box stack" style={{ marginBottom: 10 }}>
           <div className="row between wrap">
-            <b>✅ Token gerado para "{paired.name}" (mostrado uma única vez)</b>
+            <b>Token gerado para "{paired.name}" (mostrado uma única vez)</b>
             <a className="btn small" href={bridge.localAgentUrl(paired.token)} download="local-bridge-agent.mjs">
               <Download size={14} /> Baixar local-bridge-agent.mjs
             </a>
@@ -192,7 +198,148 @@ function LocalBridgeCard() {
           </div>
         </div>
       ))}
-    </Card>
+    </>
+  );
+
+  if (embedded) return <div className="comp-disc-pad">{inner}</div>;
+  return <Card title={`Meus Computadores — Local Bridge (${(devs.data || []).length})`} icon={Laptop}>{inner}</Card>;
+}
+
+function extractDomain(rawUrl) {
+  if (!rawUrl) return '';
+  try {
+    const s = String(rawUrl).trim();
+    if (!s || s === 'about:blank') return '';
+    const u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s);
+    return (u.hostname || '').toLowerCase().replace(/^www\./, '');
+  } catch { return ''; }
+}
+
+function secretMatchesDomain(secret, domain) {
+  if (!secret || !domain) return false;
+  const raw = String(secret.domain || '').trim().toLowerCase();
+  if (!raw) return false;
+  const sd = extractDomain(raw) || raw.replace(/^www\./, '');
+  if (!sd) return false;
+  return domain === sd || domain.endsWith('.' + sd) || sd.endsWith('.' + domain);
+}
+
+function VaultListContent({ secrets, currentDomain, busy, onFill, autoFocus = true }) {
+  const [q, setQ] = useState('');
+  const inpRef = useRef(null);
+  useEffect(() => {
+    if (!autoFocus) return undefined;
+    const tm = setTimeout(() => inpRef.current?.focus(), 20);
+    return () => clearTimeout(tm);
+  }, [autoFocus]);
+
+  const norm = q.trim().toLowerCase();
+  const filtered = secrets.filter((s) => !norm || [s.label, s.name, s.domain, s.username].filter(Boolean).join(' ').toLowerCase().includes(norm));
+  const suggested = currentDomain ? filtered.filter((s) => secretMatchesDomain(s, currentDomain)) : [];
+  const rest = filtered.filter((s) => !suggested.includes(s));
+
+  const renderItem = (s, isSug) => (
+    <button
+      key={s.name}
+      type="button"
+      className={'comp-pi' + (isSug ? ' sugg' : '')}
+      disabled={busy === 'fill'}
+      data-vault-fill={s.name}
+      onClick={() => onFill(s, isSug)}
+    >
+      <KeyRound size={15} />
+      <span className="grow">
+        <span className="comp-pi-title">
+          {s.label || s.name}
+          {s.hasTotp && <span className="comp-mini-pill">+2FA</span>}
+        </span>
+        {(s.domain || s.username) && <small className="comp-pi-sub">{s.domain || s.username}</small>}
+      </span>
+      {isSug ? <span className="comp-fill-tag">Preencher</span> : <ChevronRight size={15} className="muted" />}
+    </button>
+  );
+
+  return (
+    <>
+      <label className="comp-pop-filter">
+        <Search size={14} />
+        <input ref={inpRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar no Cofre…" aria-label="Buscar no Cofre" />
+      </label>
+      <div className="comp-pop-scroll">
+        {suggested.length > 0 && (
+          <div className="comp-pop-group">
+            <div className="comp-pop-lbl">Sugerido para {currentDomain}</div>
+            {suggested.map((s) => renderItem(s, true))}
+          </div>
+        )}
+        {rest.length > 0 && (
+          <div className="comp-pop-group">
+            <div className="comp-pop-lbl">{suggested.length ? 'Outras credenciais' : 'Credenciais de login'}</div>
+            {rest.map((s) => renderItem(s, false))}
+          </div>
+        )}
+        {!filtered.length && (
+          <p className="muted small" style={{ padding: '10px 12px', margin: 0 }}>
+            {secrets.length ? 'Nenhuma credencial encontrada.' : 'Nenhuma credencial de login cadastrada no Cofre.'}
+          </p>
+        )}
+      </div>
+      <div className="comp-pop-foot">
+        <ShieldCheck size={14} />
+        <span>Preenchimento cego: a senha vai direto para o navegador, sem passar pelo bot nem aparecer na tela.</span>
+      </div>
+    </>
+  );
+}
+
+function ComputerMoreContent({ running, cursorEnabled, onToggleCursor, onAnnotate, onTeach, onScreenshot, onReconnect, onStop, onStart, busy }) {
+  const t = useT();
+  return (
+    <>
+      <div className="comp-pop-group">
+        <button type="button" className="comp-pi" onClick={onToggleCursor} data-comp-act="cursor">
+          <MousePointer2 size={16} />
+          <span className="grow">
+            <span className="comp-pi-title">{t('comp.cursor')}</span>
+            <small className="comp-pi-sub">Mostra onde o bot está clicando</small>
+          </span>
+          <span className={'chat-sw' + (cursorEnabled ? ' on' : '')} aria-hidden="true" />
+        </button>
+        {running && (
+          <>
+            <button type="button" className="comp-pi" onClick={onAnnotate} data-comp-act="annotate">
+              <PenTool size={16} />
+              <span className="grow"><span className="comp-pi-title">Anotar tela e enviar ao chat</span></span>
+            </button>
+            <button type="button" className="comp-pi" onClick={onTeach} data-comp-act="teach">
+              <GraduationCap size={16} />
+              <span className="grow"><span className="comp-pi-title">{t('comp.teach')}</span></span>
+            </button>
+            <button type="button" className="comp-pi" onClick={onScreenshot} data-comp-act="screenshot">
+              <Camera size={16} />
+              <span className="grow"><span className="comp-pi-title">{t('comp.screenshot')}</span></span>
+            </button>
+            <button type="button" className="comp-pi" onClick={onReconnect} data-comp-act="reconnect">
+              <RefreshCw size={16} />
+              <span className="grow"><span className="comp-pi-title">{t('comp.reconnect')}</span></span>
+            </button>
+          </>
+        )}
+      </div>
+      <div className="comp-pop-group">
+        {running ? (
+          <button type="button" className="comp-pi danger" disabled={busy === 'stop'} onClick={onStop} data-comp-act="stop">
+            <Power size={16} />
+            <span className="grow"><span className="comp-pi-title">{t('comp.stop')}</span></span>
+          </button>
+        ) : (
+          <button type="button" className="comp-pi" disabled={busy === 'start'} onClick={onStart} data-comp-act="start">
+            <Play size={16} />
+            <span className="grow"><span className="comp-pi-title">{t('comp.start')}</span></span>
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -314,16 +461,21 @@ export default function Computer() {
   const t = useT();
   const f = useFmt();
   const toast = useToast();
+  const confirm = useConfirm();
   const st = useLoad(() => bridge.computerStatus(), [], { interval: 5000, cacheKey: '/bridge/computer/status' });
   const tl = useLoad(() => bridge.computerTimeline(), [], { interval: 15000 });
   const secs = useLoad(() => bridge.secrets(), [], { cacheKey: '/bridge/secrets' });
-  const loginSecrets = (secs.data || []).filter((s) => s.kind === 'login' || s.username || s.domain);
+  const loginSecrets = useMemo(() => (secs.data || []).filter((s) => s.kind === 'login' || s.username || s.domain), [secs.data]);
   const [liveState, setLiveState] = useState(null);
   const [url, setUrl] = useState('');
-  const [loginPick, setLoginPick] = useState('');
   const [viewerKey, setViewerKey] = useState(0);
   const [teaching, setTeaching] = useState(false);
   const [annotating, setAnnotating] = useState(false);
+  const [deskPop, setDeskPop] = useState(null); // null | 'vault' | 'more'
+  const [discOpen, setDiscOpen] = useState(false);
+  const [discTab, setDiscTab] = useState('tl'); // 'tl' | 'lb' | 'dt'
+  const [lbStats, setLbStats] = useState({ total: 0, online: 0 });
+  const popWrapRef = useRef(null);
   const [cursorEnabled, setCursorEnabled] = useState(() => store.get(CURSOR_PREF_KEY) !== '0');
   const [canvasRect, setCanvasRect] = useState(null);
   const [fbSize, setFbSize] = useState({ w: 1280, h: 800 });
@@ -596,6 +748,46 @@ export default function Computer() {
   };
 
   const teach = async () => { if (!human) await run('ctrl', () => bridge.computerControl('human')); st.reload(true); setTeaching(true); };
+  const currentDomain = useMemo(() => extractDomain(d?.currentUrl || url), [d?.currentUrl, url]);
+  const suggestedSecrets = useMemo(() => (currentDomain ? loginSecrets.filter((s) => secretMatchesDomain(s, currentDomain)) : []), [loginSecrets, currentDomain]);
+
+  useEffect(() => {
+    if (!deskPop) return undefined;
+    const onDown = (e) => { if (popWrapRef.current && !popWrapRef.current.contains(e.target)) setDeskPop(null); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); setDeskPop(null); } };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [deskPop]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f' && running) {
+        e.preventDefault();
+        fullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [running]);
+
+  const fillFromVault = async (secret, isSuggested = false) => {
+    if (!secret) return;
+    if (!isSuggested && currentDomain && secret.domain && !secretMatchesDomain(secret, currentDomain)) {
+      const ok = await confirm({
+        title: 'Domínio diferente',
+        body: `A credencial "${secret.label || secret.name}" é de ${secret.domain}, mas a página atual está em ${currentDomain}. Preencher mesmo assim?`,
+        confirmLabel: 'Preencher',
+      });
+      if (!ok) return;
+    }
+    setDeskPop(null);
+    const r = await run('fill', () => bridge.computerFillLogin({ name: secret.name }), 'Credenciais preenchidas sem expor a senha');
+    if (r) tl.reload(true);
+  };
+
   const screen = (
     <div ref={wrapRef} className={'computer-screen' + (human ? ' human' : '')}>
       {running ? (
@@ -685,109 +877,199 @@ export default function Computer() {
             {d.cdpUrl && <Row label="CDP" value={<code className="mono">{d.cdpUrl}</code>} />}
           </ListGroup>
         )}
-        <LocalBridgeCard />
+        <LocalBridgePanel />
 
       {teaching && <TeachModal currentUrl={d?.currentUrl} onClose={() => setTeaching(false)} />}
       </div>
     );
   }
 
+  const frames = tl.data || [];
+  const lastFrame = frames[0];
+  const isHttps = /^https:\/\//i.test((url || d?.currentUrl || '').trim());
+  const discSummary = [
+    `${frames.length} ${frames.length === 1 ? 'frame' : 'frames'}${lastFrame ? ` · último: "${lastFrame.label}" ${f.ago(lastFrame.at)}` : ''}`,
+    lbStats.total > 0 ? `Local Bridge (${lbStats.online}/${lbStats.total})` : null,
+  ].filter(Boolean).join(' · ');
+
   return (
-    <div className="page">
+    <div className="page comp-page-desktop">
       <ErrorBox error={st.error} onRetry={() => st.reload()} />
-      <p className="muted page-intro">{t('comp.intro')}</p>
 
       {needBanner}
 
-      <Card title={t('comp.title')} icon={Monitor} actions={
-        <div className="row wrap">
-          <Badge kind={running ? (needs ? 'warn' : 'ok') : 'muted'}>
-            {running ? (human ? t('comp.youHaveControl') : t('comp.running')) : t('comp.stoppedState')}
-          </Badge>
+      <div className="card comp-main-card">
+        <div className="comp-tb" ref={popWrapRef} data-comp-toolbar="desktop">
+          <span className={'comp-who' + (running ? (human ? ' human' : ' bot') : ' off')} data-comp-who="1">
+            {running ? (
+              human
+                ? <><Hand size={14} /><span>{t('comp.youHaveControl')}</span></>
+                : <><span className="nav-dot ok" /><span>Bot no controle</span></>
+            ) : (
+              <><span className="nav-dot" /><span>{t('comp.stoppedState')}</span></>
+            )}
+          </span>
+
+          <form className="comp-url" onSubmit={openUrl}>
+            {isHttps ? <Lock size={14} className="comp-url-lock" /> : <Globe size={14} className="muted" />}
+            <input
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder={d?.currentUrl || 'https://...'}
+              aria-label={t('comp.openUrl')}
+              disabled={!running}
+            />
+            <button type="submit" className="comp-url-go" disabled={!running || busy === 'open' || !url.trim()}>{t('comp.go')}</button>
+          </form>
+
           {!running ? (
-            <Btn icon={Play} className="small" disabled={busy === 'start'} onClick={start}>{t('comp.start')}</Btn>
+            <button type="button" className="comp-tbtn pri press" disabled={busy === 'start'} onClick={start}>
+              <Play size={15} /><span>{t('comp.start')}</span>
+            </button>
           ) : (
-            <>
-              {human && <Btn icon={KeyRound} className="ghost small" onClick={openViewerKeyboard}>Digitar</Btn>}
-              <Btn icon={human ? Eye : Hand} className={human ? 'warn small' : 'small'} disabled={busy === 'ctrl'} onClick={toggleControl}>
-                {human ? t('comp.releaseControl') : t('comp.takeControl')}
-              </Btn>
-              <Btn icon={GraduationCap} className="ghost small" onClick={teach}>
-                {t('comp.teach')}
-              </Btn>
-              <Btn icon={Power} className="ghost danger-text small" disabled={busy === 'stop'} onClick={stop}>{t('comp.stop')}</Btn>
-            </>
+            <button
+              type="button"
+              className={'comp-tbtn press ' + (human ? 'warn' : 'pri')}
+              disabled={busy === 'ctrl'}
+              onClick={toggleControl}
+              data-comp-ctrl="1"
+            >
+              {human ? <Eye size={15} /> : <Hand size={15} />}
+              <span>{human ? t('comp.releaseControl') : t('comp.takeControl')}</span>
+            </button>
           )}
-        </div>
-      }>
-        {running && (
-          <div className="stack" style={{ gap: 8, marginBottom: 8 }}>
-            <form className="row wrap computer-bar" onSubmit={openUrl} style={{ marginBottom: 0 }}>
-              <label className="search grow">
-                <Globe size={14} />
-                <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={d?.currentUrl || 'https://...'} />
-              </label>
-              <Btn icon={ExternalLink} className="ghost small" type="submit" disabled={busy === 'open' || !url.trim()}>{t('comp.go')}</Btn>
-              <Btn
-                icon={MousePointer2}
+
+          {running && human && (
+            <button type="button" className="comp-tbtn icon press" title="Teclado remoto" aria-label="Teclado remoto" onClick={openViewerKeyboard} data-comp-kbd="1">
+              <Keyboard size={16} />
+            </button>
+          )}
+
+          {running && (
+            <div className="comp-popw">
+              <button
                 type="button"
-                className={'ghost small computer-cursor-toggle' + (cursorEnabled ? ' on' : '')}
-                aria-pressed={cursorEnabled}
-                title={t('comp.cursorHint')}
-                onClick={toggleCursor}
+                className={'comp-tbtn press' + (deskPop === 'vault' ? ' active' : '')}
+                aria-haspopup="menu"
+                aria-expanded={deskPop === 'vault'}
+                onClick={() => setDeskPop((p) => (p === 'vault' ? null : 'vault'))}
+                data-comp-vault-btn="1"
               >
-                {t('comp.cursor')}
-              </Btn>
-              <Btn icon={PenTool} type="button" className="ghost small" onClick={() => setAnnotating(true)}>Anotar</Btn>
-              <a className="btn ghost small" {...imageLink(bridge.computerScreenshotUrl(), t('comp.screenshot'))}><Camera size={14} /> {t('comp.screenshot')}</a>
-              <Btn icon={RefreshCw} type="button" className="ghost small" onClick={() => setViewerKey((k) => k + 1)}>{t('comp.reconnect')}</Btn>
-              <Btn icon={Maximize2} type="button" className="ghost small" onClick={fullscreen}>{t('pg.full')}</Btn>
-            </form>
-            {loginSecrets.length > 0 && (
-              <div className="row wrap small">
-                <KeyRound size={14} className="muted" />
-                <select value={loginPick} onChange={(e) => setLoginPick(e.target.value)} style={{ maxWidth: 260 }}>
-                  <option value="">Preencher login do cofre (cego)...</option>
-                  {loginSecrets.map((s) => <option key={s.name} value={s.name}>{s.label || s.name}{s.domain ? ' · ' + s.domain : ''}{s.hasTotp ? ' (+2FA)' : ''}</option>)}
-                </select>
-                <Btn icon={KeyRound} type="button" className="ghost small" disabled={!loginPick || busy === 'fill'}
-                  onClick={() => run('fill', () => bridge.computerFillLogin({ name: loginPick }), 'Credenciais preenchidas sem expor ao modelo').then(() => tl.reload(true))}>
-                  Preencher
-                </Btn>
+                <KeyRound size={15} />
+                <span>Cofre</span>
+                {suggestedSecrets.length > 0 && <span className="comp-sug-dot" title={`Há credencial para ${currentDomain}`} />}
+              </button>
+              {deskPop === 'vault' && (
+                <div className="comp-pop" role="menu" data-comp-vault-pop="1">
+                  <VaultListContent secrets={loginSecrets} currentDomain={currentDomain} busy={busy} onFill={fillFromVault} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {running && (
+            <button type="button" className="comp-tbtn icon press" title={`${t('pg.full')} (F)`} aria-label={t('pg.full')} onClick={fullscreen} data-comp-fs-btn="1">
+              <Maximize2 size={16} />
+            </button>
+          )}
+
+          <div className="comp-popw">
+            <button
+              type="button"
+              className={'comp-tbtn icon press' + (deskPop === 'more' ? ' active' : '')}
+              aria-label="Mais ações"
+              aria-haspopup="menu"
+              aria-expanded={deskPop === 'more'}
+              onClick={() => setDeskPop((p) => (p === 'more' ? null : 'more'))}
+              data-comp-more-btn="1"
+            >
+              <Ellipsis size={17} />
+            </button>
+            {deskPop === 'more' && (
+              <div className="comp-pop comp-pop-sm" role="menu" data-comp-more-pop="1">
+                <ComputerMoreContent
+                  running={running}
+                  cursorEnabled={cursorEnabled}
+                  busy={busy}
+                  onToggleCursor={toggleCursor}
+                  onAnnotate={() => { setDeskPop(null); setAnnotating(true); }}
+                  onTeach={() => { setDeskPop(null); teach(); }}
+                  onScreenshot={() => { setDeskPop(null); openImage(bridge.computerScreenshotUrl(), t('comp.screenshot')); }}
+                  onReconnect={() => { setDeskPop(null); setViewerKey((k) => k + 1); }}
+                  onStop={() => { setDeskPop(null); stop(); }}
+                  onStart={() => { setDeskPop(null); start(); }}
+                />
               </div>
             )}
           </div>
-        )}
+        </div>
 
         {screen}
+      </div>
 
-        {d && (
-          <div className="row wrap muted small" style={{ marginTop: 10 }}>
-            <span>Display <code className="mono">{d.display}</code></span>
-            {d.cdpUrl && <span>· CDP <code className="mono">{d.cdpUrl}</code></span>}
-            <span>· {t('comp.profileHint')}</span>
+      <div className="comp-disc" data-comp-disc="1">
+        <button
+          type="button"
+          className="comp-disc-head"
+          aria-expanded={discOpen}
+          onClick={() => setDiscOpen((v) => !v)}
+          data-comp-disc-toggle="1"
+        >
+          <ChevronRight size={16} className="comp-disc-chev" />
+          <History size={16} />
+          <span>Linha do tempo</span>
+          <span className="comp-disc-sub ellipsis">{discSummary}</span>
+        </button>
+        <div className={'comp-disc-body' + (discOpen ? ' open' : '')} aria-hidden={!discOpen}>
+          <div>
+            <div className="comp-disc-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={discTab === 'tl'} className={discTab === 'tl' ? 'on' : ''} onClick={() => setDiscTab('tl')} data-comp-tab="tl">
+                Linha do tempo ({frames.length})
+              </button>
+              <button type="button" role="tab" aria-selected={discTab === 'lb'} className={discTab === 'lb' ? 'on' : ''} onClick={() => setDiscTab('lb')} data-comp-tab="lb">
+                Local Bridge ({lbStats.total})
+              </button>
+              <button type="button" role="tab" aria-selected={discTab === 'dt'} className={discTab === 'dt' ? 'on' : ''} onClick={() => setDiscTab('dt')} data-comp-tab="dt">
+                Detalhes
+              </button>
+              {discTab === 'tl' && running && (
+                <Btn icon={Camera} className="ghost small" style={{ marginLeft: 'auto' }} disabled={busy === 'cap'} onClick={() => run('cap', () => bridge.computerCaptureTimeline('manual'), 'Frame salvo').then(() => tl.reload(true))}>
+                  Capturar agora
+                </Btn>
+              )}
+            </div>
+
+            {discTab === 'tl' && (
+              <div className="comp-disc-pad">
+                {!frames.length && <p className="muted small" style={{ margin: 0 }}>Os snapshots automáticos aparecem aqui conforme o bot navega, faz login ou pede ajuda.</p>}
+                {frames.length > 0 && (
+                  <div className="comp-frames-grid">
+                    {frames.slice(0, 12).map((fr) => (
+                      <a key={fr.id} {...imageLink(bridge.computerTimelineFrameUrl(fr.id), fr.label + ' · ' + f.date(fr.at))} className="comp-frame-card">
+                        <img src={bridge.computerTimelineFrameUrl(fr.id)} alt={fr.label} loading="lazy" />
+                        <div className="small ellipsis"><b>{fr.label}</b></div>
+                        <div className="muted small">{f.ago(fr.at)}</div>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {discTab === 'lb' && <LocalBridgePanel embedded onCount={setLbStats} />}
+
+            {discTab === 'dt' && (
+              <div className="comp-disc-pad small">
+                <div className="meta-line muted">
+                  {d?.display && <span>Display <code className="mono">{d.display}</code></span>}
+                  {d?.cdpUrl && <span>CDP <code className="mono">{d.cdpUrl}</code></span>}
+                  <span>{t('comp.profileHint')}</span>
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </Card>
-
-      <Card title={`Linha do tempo (${(tl.data || []).length})`} icon={History} actions={
-        running && <Btn icon={Camera} className="ghost small" disabled={busy === 'cap'} onClick={() => run('cap', () => bridge.computerCaptureTimeline('manual'), 'Frame salvo').then(() => tl.reload(true))}>Capturar agora</Btn>
-      }>
-        {!(tl.data || []).length && <p className="muted small">Os snapshots automáticos aparecem aqui conforme o bot navega, faz login ou pede ajuda.</p>}
-        {(tl.data || []).length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 10 }}>
-            {(tl.data || []).slice(0, 12).map((fr) => (
-              <a key={fr.id} {...imageLink(bridge.computerTimelineFrameUrl(fr.id), fr.label + ' · ' + f.date(fr.at))} className="bot-card" style={{ padding: 6, textDecoration: 'none', color: 'inherit' }}>
-                <img src={bridge.computerTimelineFrameUrl(fr.id)} alt={fr.label} loading="lazy" style={{ width: '100%', height: 96, objectFit: 'cover', borderRadius: 6 }} />
-                <div className="small ellipsis" style={{ marginTop: 4 }}><b>{fr.label}</b></div>
-                <div className="muted small">{f.ago(fr.at)}</div>
-              </a>
-            ))}
-          </div>
-        )}
-      </Card>
-
-      <LocalBridgeCard />
+        </div>
+      </div>
 
       {teaching && <TeachModal currentUrl={d?.currentUrl} onClose={() => setTeaching(false)} />}
       {annotating && <AnnotateModal currentUrl={d?.currentUrl} onClose={() => setAnnotating(false)} />}
