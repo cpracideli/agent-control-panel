@@ -41,12 +41,19 @@ export function useHashItem(page, onLeave) {
       else if (!new RegExp('^#/?' + page + '(?:$|[/?#])').test(String(raw || ''))) leaveRef.current?.();
     };
     const onHash = () => sync(window.location.hash);
-    const onNav = (e) => { if (e?.detail?.hash) sync(String(e.detail.hash)); };
+    const onNav = (e) => {
+      const d = e?.detail;
+      if (d?.hash) sync(String(d.hash));
+      else if (d?.chatId) sync('#/chat/' + encodeURIComponent(String(d.chatId).replace(/^web:/, '')));
+    };
+    const onRoute = (e) => sync(e?.detail?.hash ?? window.location.hash);
     window.addEventListener('hashchange', onHash);
     window.addEventListener('acp:navigate', onNav);
+    window.addEventListener('acp:route', onRoute);
     return () => {
       window.removeEventListener('hashchange', onHash);
       window.removeEventListener('acp:navigate', onNav);
+      window.removeEventListener('acp:route', onRoute);
     };
   }, [page]);
   return [req, () => setReq(null)];

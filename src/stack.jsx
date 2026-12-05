@@ -70,6 +70,7 @@ export function useNavStack({ tabs, tabOf, initial, hashOf, parseHash }) {
     const h = hashOf(id);
     if (window.location.hash === h || window.location.hash.startsWith(h + '/') || window.location.hash.startsWith(h + '?')) return;
     if (push) { window.history.pushState({ acpDepth: 1 }, '', h); pushed.current += 1; } else window.history.replaceState(null, '', h);
+    window.dispatchEvent(new CustomEvent('acp:route', { detail: { hash: h } }));
   };
 
   // Tab switches are instant, like UITabBarController: a full-screen View Transition snapshot
@@ -116,7 +117,11 @@ export function useNavStack({ tabs, tabOf, initial, hashOf, parseHash }) {
     if (stack.length < 2 || (n.anim && n.anim.kind !== 'gesture')) return false;
     if (!fromHistory && pushed.current > 0) { pushed.current -= 1; ignoreUntil.current = Date.now() + 500; window.history.back(); }
     else if (fromHistory) pushed.current = Math.max(0, pushed.current - 1);
-    if (!fromHistory) window.history.replaceState(null, '', hashOf(stack[stack.length - 2]));
+    if (!fromHistory) {
+      const prevHash = hashOf(stack[stack.length - 2]);
+      window.history.replaceState(null, '', prevHash);
+      window.dispatchEvent(new CustomEvent('acp:route', { detail: { hash: prevHash } }));
+    }
     if (!animated || reduced()) { finishPop(n.tab); return true; }
     setNav({ ...n, anim: { kind: 'pop', tab: n.tab } });
     setTimeout(() => finishPop(n.tab), DUR);

@@ -162,7 +162,8 @@ function AiMemory({ link, onLinkDone, leaveTick }) {
   // Deep link #/memory/ai/<projeto>/<path> (Cmd+K busca semântica ou URL direta).
   useEffect(() => {
     if (!link) return;
-    const [proj, path] = link;
+    const [proj, ...rest] = link;
+    const path = rest.join('/');
     if (proj && proj !== project) setProject(proj);
     if (path) {
       setOpen({ path });

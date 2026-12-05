@@ -138,7 +138,8 @@ export function GlobalSearchModal({ onClose, go }) {
 
   const jump = (pageId, item, groupKey) => {
     if (pageId === 'chat' && item?.id?.startsWith('web:')) {
-      window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { chatId: item.id } }));
+      const hash = '#/chat/' + encodeURIComponent(item.id.slice(4));
+      window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { chatId: item.id, hash } }));
       onClose();
       return;
     }
