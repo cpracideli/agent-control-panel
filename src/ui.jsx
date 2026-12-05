@@ -118,8 +118,8 @@ export function useMore(list, n = 8) {
 }
 
 // ---------- small components ----------
-export const Card = ({ title, icon: Icon, actions, children, className = '' }) => (
-  <section className={'card ' + className}>
+export const Card = ({ id, title, icon: Icon, actions, children, className = '' }) => (
+  <section id={id} className={'card ' + className}>
     {(title || actions) && (
       <header className="card-h">
         <h3>{Icon && <Icon size={16} className="h-ic" />}{title}</h3>

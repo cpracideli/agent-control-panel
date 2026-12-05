@@ -3,6 +3,7 @@ import { Bot, Brain, Check, Copy, Download, History, MessageSquare, Pencil, Plus
 import { bridge } from '../api.js';
 import { useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, IconButton, Modal, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
+import { hashItemParts, itemHash, replaceHash, useHashItem } from '../lib/deepLink.js';
 import { AddButton, DetailSheet, Disclosure, HeaderActions, ListGroup, ListRow, openContextMenu, useIsMobile } from '../native.jsx';
 
 const COLORS = ['#0a84ff', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#64d2ff', '#ffd60a', '#8e8e93'];
@@ -500,8 +501,36 @@ export default function Bots() {
     </>
   );
 
+  // Deep link #/bots/ID (Cmd+K, Command, URL direta) abre a ficha do bot — no desktop também, como sheet.
+  const [linked, clearLinked] = useHashItem('bots', () => setDetail(null));
+  useEffect(() => {
+    if (!linked || !bots.data) return;
+    if (bots.data.some((b) => b.id === linked[0])) setDetail(linked[0]);
+    else { toast(t('bots.notFound'), 'err'); replaceHash('#/bots'); }
+    clearLinked();
+  }, [linked, bots.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openDetail = (id) => { setDetail(id); replaceHash(itemHash('bots', id)); };
+  const closeDetail = () => { setDetail(null); if (hashItemParts('bots').length) replaceHash('#/bots'); };
+  const sel = (bots.data || []).find((b) => b.id === detail);
+  const detailSheet = sel && (
+    <DetailSheet title={sel.name} onClose={closeDetail}
+      header={<>
+        <BotAvatar bot={sel} size={72} />
+        <h2>{sel.name} {sel.isDefault && <Badge>{t('bots.default')}</Badge>}</h2>
+        <p className="muted">{sel.description || t('bots.noDescription')}</p>
+        <div className="row wrap center bot-badges">{chips(sel).map((c) => <span key={c} className="chip">{c}</span>)}</div>
+      </>}
+      actions={[
+        { icon: MessageSquare, label: t('bots.chat'), kind: 'primary', disabled: busy === 'chat' + sel.id, onClick: () => chatWith(sel) },
+        { icon: Pencil, label: t('common.edit'), onClick: () => setForm(sel) },
+        sel.memory === 'own' && { icon: Brain, label: t('bots.memory'), onClick: () => setMemory(sel) },
+        { icon: History, label: t('bots.history'), disabled: !sel.history?.length, onClick: () => setHistory(sel) },
+        { icon: Download, label: t('bots.export'), onClick: () => exportBot(sel) },
+        !sel.isDefault && { icon: Trash2, label: t('common.remove'), kind: 'danger', onClick: () => removeBot(sel) },
+      ]} />
+  );
+
   if (mobile) {
-    const sel = (bots.data || []).find((b) => b.id === detail);
     return (
       <div className="page page-list">
         <HeaderActions>
@@ -517,7 +546,7 @@ export default function Bots() {
             <ListRow key={b.id} leading={<BotAvatar bot={b} size={40} />} title={b.name}
               badges={<>{b.isDefault && <Badge>{t('bots.default')}</Badge>}{b.avatarGenerating && <Badge kind="warn">{t('bots.avatarGenerating')}</Badge>}{botAutoChip(b) && <Badge>{botAutoChip(b)}</Badge>}</>}
               subtitle={b.description || t('bots.noDescription')}
-              onOpen={() => setDetail(b.id)}
+              onOpen={() => openDetail(b.id)}
               onLongPress={(rect) => openContextMenu({ rect, title: b.name, items: [
                 { icon: MessageSquare, label: t('bots.chat'), onClick: () => chatWith(b) },
                 { icon: Pencil, label: t('common.edit'), onClick: () => setForm(b) },
@@ -530,23 +559,7 @@ export default function Bots() {
               ].filter(Boolean)} />
           ))}
         </ListGroup>
-        {sel && (
-          <DetailSheet title={sel.name} onClose={() => setDetail(null)}
-            header={<>
-              <BotAvatar bot={sel} size={72} />
-              <h2>{sel.name} {sel.isDefault && <Badge>{t('bots.default')}</Badge>}</h2>
-              <p className="muted">{sel.description || t('bots.noDescription')}</p>
-              <div className="row wrap center bot-badges">{chips(sel).map((c) => <span key={c} className="chip">{c}</span>)}</div>
-            </>}
-            actions={[
-              { icon: MessageSquare, label: t('bots.chat'), kind: 'primary', disabled: busy === 'chat' + sel.id, onClick: () => chatWith(sel) },
-              { icon: Pencil, label: t('common.edit'), onClick: () => setForm(sel) },
-              sel.memory === 'own' && { icon: Brain, label: t('bots.memory'), onClick: () => setMemory(sel) },
-              { icon: History, label: t('bots.history'), disabled: !sel.history?.length, onClick: () => setHistory(sel) },
-              { icon: Download, label: t('bots.export'), onClick: () => exportBot(sel) },
-              !sel.isDefault && { icon: Trash2, label: t('common.remove'), kind: 'danger', onClick: () => removeBot(sel) },
-            ]} />
-        )}
+        {detailSheet}
         {modals}
       </div>
     );
@@ -596,6 +609,7 @@ export default function Bots() {
           ))}
         </div>
       </Card>
+      {detailSheet}
       {modals}
     </div>
   );

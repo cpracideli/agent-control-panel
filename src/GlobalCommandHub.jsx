@@ -4,6 +4,7 @@ import { Activity, BarChart3, Bot, Brain, CalendarClock, Check, CheckSquare, Clo
 import { bridge } from './api.js';
 import { useI18n } from './i18n.jsx';
 import { Badge, Btn, ErrorBox, Field, IconButton, Modal, useAction, useFmt, useLoad, useToast } from './ui.jsx';
+import { itemHash } from './lib/deepLink.js';
 import { matchesProjectQuery, projectBranch, projectRepoFullName } from './lib/projects.js';
 
 const PALETTE_PAGES = [
@@ -61,6 +62,8 @@ export function GlobalSearchModal({ onClose, go }) {
   const projectsL = useLoad(() => bridge.projects(), [], { cacheKey: '/bridge/projects' });
   const bgRef = useRef(null);
   const inputRef = useRef(null);
+  const bodyRef = useRef(null);
+  const [active, setActive] = useState(0);
 
   useEffect(() => {
     const clean = q.trim();
@@ -88,6 +91,12 @@ export function GlobalSearchModal({ onClose, go }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // Volta o destaque para o primeiro item quando a busca muda.
+  useEffect(() => { setActive(0); }, [q, res]);
+  useEffect(() => {
+    bodyRef.current?.querySelector('[data-kidx="' + active + '"]')?.scrollIntoView({ block: 'nearest' });
+  }, [active, res]);
+
   useEffect(() => {
     const el = bgRef.current;
     if (!el) return undefined;
@@ -112,19 +121,32 @@ export function GlobalSearchModal({ onClose, go }) {
     };
   }, []);
 
-  const jump = (pageId, item) => {
-    if (pageId === 'chat' && item?.id?.startsWith('web:')) {
-      try { localStorage.setItem('acp_chat_open', item.id); } catch {}
-      window.dispatchEvent(new CustomEvent('acp:open-chat', { detail: { chatId: item.id } }));
+  // Hash do item específico (deep link real) por grupo de resultado; null = só abre a aba.
+  const itemHashOf = (groupKey, item) => {
+    if (!item) return null;
+    switch (groupKey) {
+      case 'projects': return item.id ? itemHash('projects', item.id) : null;
+      case 'pages': return item.id ? itemHash('dashboards', item.id) : null;
+      case 'tickets': return item.id ? itemHash('board', item.id) : null;
+      case 'bots': return item.id ? itemHash('bots', item.id) : null;
+      case 'skills': return item.slug ? itemHash('skills', item.slug) : null;
+      case 'memory': return item.file ? itemHash('memory', 'local', item.file) : null;
+      case 'semantic': return item.path ? itemHash('memory', 'ai', 'workspace', item.path) : null;
+      default: return null;
     }
-    if (pageId === 'projects' && item?.id) {
-      window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { hash: '#/projects/' + encodeURIComponent(item.id) } }));
+  };
+
+  const jump = (pageId, item, groupKey) => {
+    if (pageId === 'chat' && item?.id?.startsWith('web:')) {
+      const hash = '#/chat/' + encodeURIComponent(item.id.slice(4));
+      window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { chatId: item.id, hash } }));
       onClose();
       return;
     }
-    if (pageId === 'dashboards' && item?.id) {
-      // hashchange → App navega até a aba e Dashboards abre o visualizador da Página
-      window.location.hash = '#/dashboards/' + encodeURIComponent(item.id);
+    const hash = itemHashOf(groupKey, item);
+    if (hash) {
+      // acp:navigate: o App troca de aba e a página alvo abre o item (useHashItem escuta o mesmo evento).
+      window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { hash } }));
       onClose();
       return;
     }
@@ -175,6 +197,42 @@ export function GlobalSearchModal({ onClose, go }) {
   }
   const hasGroupResults = GROUP_META.some(([key]) => (mergedGroups[key] || []).length > 0);
 
+  // Navegação por teclado: todos os itens visíveis numa lista plana, na ordem da tela.
+  const flat = [];
+  const reg = (fn) => { flat.push(fn); return flat.length - 1; };
+  const actionIdx = matchedActions.map((act) => reg(() => runQuickAction(act)));
+  const pageIdx = matchedPages.map((p) => reg(() => jump(p.id)));
+  const groupIdx = {};
+  if (hasGroupResults) {
+    for (const [key, , , pageId] of GROUP_META) {
+      groupIdx[key] = (mergedGroups[key] || []).map((it) => reg(() => jump(pageId, it, key)));
+    }
+  }
+  const sel = flat.length ? Math.min(active, flat.length - 1) : -1;
+  const itemProps = (idx) => ({
+    id: 'gsearch-opt-' + idx,
+    'data-kidx': idx,
+    role: 'option',
+    'aria-selected': idx === sel,
+    tabIndex: -1,
+    className: 'list-row gsearch-item press' + (idx === sel ? ' kbd-on' : ''),
+    onMouseMove: () => { if (idx !== sel) setActive(idx); },
+  });
+  const onInputKeyDown = (e) => {
+    if (e.nativeEvent.isComposing) return;
+    const n = flat.length;
+    if (!n) return;
+    const down = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey);
+    const up = e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey);
+    if (down || up) {
+      e.preventDefault();
+      setActive((sel + (down ? 1 : -1) + n) % n);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      flat[sel]?.();
+    }
+  };
+
   return createPortal(
     <div
       ref={bgRef}
@@ -203,6 +261,11 @@ export function GlobalSearchModal({ onClose, go }) {
                 className="glass-input"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
+                onKeyDown={onInputKeyDown}
+                role="combobox"
+                aria-expanded={flat.length > 0}
+                aria-controls="gsearch-listbox"
+                aria-activedescendant={sel >= 0 ? 'gsearch-opt-' + sel : undefined}
                 placeholder="Buscar telas, conversas, tarefas…"
                 aria-label={t('nav.search')}
               />
@@ -223,7 +286,7 @@ export function GlobalSearchModal({ onClose, go }) {
           </button>
         </form>
 
-        <div className="gsearch-body">
+        <div className="gsearch-body" ref={bodyRef} id="gsearch-listbox" role="listbox" aria-label={t('nav.search')}>
           {err && <ErrorBox error={err} />}
           {!norm && <p className="muted small gsearch-hint">{t('nav.paletteHint')}</p>}
           {matchedActions.length > 0 && (
@@ -233,10 +296,10 @@ export function GlobalSearchModal({ onClose, go }) {
                 <b className="small">Ações rápidas</b>
               </div>
               <div className="gsearch-list">
-                {matchedActions.map((act) => {
+                {matchedActions.map((act, i) => {
                   const Icon = act.icon;
                   return (
-                    <button key={act.id} type="button" className="list-row gsearch-item press" onClick={() => runQuickAction(act)}>
+                    <button key={act.id} type="button" {...itemProps(actionIdx[i])} onClick={() => runQuickAction(act)}>
                       <span className={'row-ic ic-' + act.page}><Icon size={15} /></span>
                       <div className="grow">
                         <b>{act.label}</b>
@@ -255,10 +318,10 @@ export function GlobalSearchModal({ onClose, go }) {
                 <b className="small">{t('nav.palette')}</b>
               </div>
               <div className="gsearch-list">
-                {matchedPages.map((p) => {
+                {matchedPages.map((p, i) => {
                   const Icon = p.icon;
                   return (
-                    <button key={p.id} type="button" className="list-row gsearch-item press" onClick={() => jump(p.id)}>
+                    <button key={p.id} type="button" {...itemProps(pageIdx[i])} onClick={() => jump(p.id)}>
                       <span className={'row-ic ic-' + p.id}><Icon size={15} /></span>
                       <div className="grow">
                         <b>{t('nav.' + p.id)}</b>
@@ -291,8 +354,8 @@ export function GlobalSearchModal({ onClose, go }) {
                         <button
                           key={it.id || it.slug || it.file || it.path || it.name || idx}
                           type="button"
-                          className="list-row gsearch-item press"
-                          onClick={() => jump(pageId, it)}
+                          {...itemProps(groupIdx[key][idx])}
+                          onClick={() => jump(pageId, it, key)}
                         >
                           <div className="grow">
                             <div className="row wrap" style={{ gap: 6 }}>
@@ -476,7 +539,7 @@ export function ActionInboxModal({ onClose, go }) {
                   {tk.interrupted && (
                     <Btn className="small" disabled={busy === 'rt' + tk.id} onClick={() => run('rt' + tk.id, () => bridge.resumeTicket(tk.id), 'Retomando tarefa').then(refresh)}>Retomar</Btn>
                   )}
-                  <Btn className="ghost small" onClick={() => { go('board'); onClose(); }}>Abrir Board</Btn>
+                  <Btn className="ghost small" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { hash: itemHash('board', tk.id) } })); }}>Abrir Board</Btn>
                 </div>
               </div>
             ))}
