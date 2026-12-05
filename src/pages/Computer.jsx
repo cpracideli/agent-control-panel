@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check, ChevronRight, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Monitor, MousePointer2, PenTool, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2 } from 'lucide-react';
+import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2 } from 'lucide-react';
 import { bridge } from '../api.js';
 import { store, useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, Modal, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
@@ -475,7 +475,15 @@ export default function Computer() {
   const [discOpen, setDiscOpen] = useState(false);
   const [discTab, setDiscTab] = useState('tl'); // 'tl' | 'lb' | 'dt'
   const [lbStats, setLbStats] = useState({ total: 0, online: 0 });
+  const [isNativeFs, setIsNativeFs] = useState(false);
+  const [cssFs, setCssFs] = useState(false);
+  const [hudOpen, setHudOpen] = useState(true);
+  const [hudPinned, setHudPinned] = useState(false);
+  const [hudPop, setHudPop] = useState(null); // null | 'vault'
   const popWrapRef = useRef(null);
+  const hudTimerRef = useRef(null);
+  const hudWrapRef = useRef(null);
+  const isFullscreen = isNativeFs || cssFs;
   const [cursorEnabled, setCursorEnabled] = useState(() => store.get(CURSOR_PREF_KEY) !== '0');
   const [canvasRect, setCanvasRect] = useState(null);
   const [fbSize, setFbSize] = useState({ w: 1280, h: 800 });
@@ -578,21 +586,74 @@ export default function Computer() {
     return () => window.removeEventListener('message', onMessage);
   }, [requestCanvasRect]);
 
+  const clearHudTimer = useCallback(() => {
+    if (hudTimerRef.current) { clearTimeout(hudTimerRef.current); hudTimerRef.current = null; }
+  }, []);
+
+  const bumpHud = useCallback((ms = 3200) => {
+    setHudOpen(true);
+    clearHudTimer();
+    hudTimerRef.current = setTimeout(() => {
+      hudTimerRef.current = null;
+      setHudOpen(false);
+    }, ms);
+  }, [clearHudTimer]);
+
+  useEffect(() => () => clearHudTimer(), [clearHudTimer]);
+
   useEffect(() => {
     let settleTimer = null;
-    const onLayoutChange = () => {
+    const onFsChange = () => {
+      const active = document.fullscreenElement === wrapRef.current;
+      setIsNativeFs(active);
+      if (active) {
+        setCssFs(false);
+        setHudPop(null);
+        bumpHud();
+      } else {
+        setHudPop(null);
+        clearHudTimer();
+      }
       requestCanvasRect();
       if (settleTimer) clearTimeout(settleTimer);
       settleTimer = setTimeout(requestCanvasRect, 140);
     };
-    document.addEventListener('fullscreenchange', onLayoutChange);
-    window.addEventListener('resize', onLayoutChange);
+    const onResize = () => {
+      requestCanvasRect();
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = setTimeout(requestCanvasRect, 140);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('resize', onResize);
     return () => {
-      document.removeEventListener('fullscreenchange', onLayoutChange);
-      window.removeEventListener('resize', onLayoutChange);
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('resize', onResize);
       if (settleTimer) clearTimeout(settleTimer);
     };
-  }, [requestCanvasRect]);
+  }, [requestCanvasRect, bumpHud, clearHudTimer]);
+
+  useEffect(() => {
+    if (!isFullscreen) return undefined;
+    document.documentElement.classList.add('comp-in-fs');
+    return () => document.documentElement.classList.remove('comp-in-fs');
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    if (hudPinned || hudPop || needs) {
+      clearHudTimer();
+      setHudOpen(true);
+    } else if (hudOpen) {
+      bumpHud();
+    }
+  }, [isFullscreen, hudPinned, hudPop, needs, hudOpen, bumpHud, clearHudTimer]);
+
+  useEffect(() => {
+    if (!hudPop) return undefined;
+    const onDown = (e) => { if (hudWrapRef.current && !hudWrapRef.current.contains(e.target)) setHudPop(null); };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [hudPop]);
 
   const applyCursorEvent = useCallback((ev, { skipRipple = false } = {}) => {
     if (!ev || typeof ev !== 'object') return;
@@ -740,12 +801,37 @@ export default function Computer() {
     const r = await run('res', () => bridge.computerResolve(action), action === 'done' ? t('comp.resolvedDone') : t('comp.resolvedSkip'));
     if (r) st.reload(true);
   };
-  const fullscreen = () => {
+  const enterFullscreen = useCallback(() => {
     const el = wrapRef.current;
     if (!el) return;
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else el.requestFullscreen?.().catch(() => {});
-  };
+    setDeskPop(null);
+    setHudPop(null);
+    bumpHud();
+    if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {
+        setCssFs(true);
+        setTimeout(requestCanvasRect, 120);
+      });
+    } else {
+      setCssFs(true);
+      setTimeout(requestCanvasRect, 120);
+    }
+  }, [bumpHud, requestCanvasRect]);
+
+  const exitFullscreen = useCallback(() => {
+    setHudPop(null);
+    clearHudTimer();
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    setCssFs(false);
+    setTimeout(requestCanvasRect, 120);
+  }, [clearHudTimer, requestCanvasRect]);
+
+  const fullscreen = useCallback(() => {
+    if (isFullscreen) exitFullscreen();
+    else enterFullscreen();
+  }, [isFullscreen, enterFullscreen, exitFullscreen]);
 
   const teach = async () => { if (!human) await run('ctrl', () => bridge.computerControl('human')); st.reload(true); setTeaching(true); };
   const currentDomain = useMemo(() => extractDomain(d?.currentUrl || url), [d?.currentUrl, url]);
@@ -764,14 +850,28 @@ export default function Computer() {
     const onKey = (e) => {
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f' && running) {
-        e.preventDefault();
-        fullscreen();
+      if (e.key === 'Escape') {
+        if (hudPop) { e.preventDefault(); setHudPop(null); return; }
+        if (cssFs) { e.preventDefault(); exitFullscreen(); return; }
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key.toLowerCase() === 'f' && running) {
+          e.preventDefault();
+          fullscreen();
+        } else if (e.key.toLowerCase() === 'h' && isFullscreen) {
+          e.preventDefault();
+          if (hudOpen && !hudPinned && !needs) {
+            clearHudTimer();
+            setHudOpen(false);
+          } else {
+            bumpHud();
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [running]);
+  }, [running, isFullscreen, hudOpen, hudPinned, hudPop, needs, cssFs, fullscreen, exitFullscreen, bumpHud, clearHudTimer]);
 
   const fillFromVault = async (secret, isSuggested = false) => {
     if (!secret) return;
@@ -784,12 +884,20 @@ export default function Computer() {
       if (!ok) return;
     }
     setDeskPop(null);
+    setHudPop(null);
     const r = await run('fill', () => bridge.computerFillLogin({ name: secret.name }), 'Credenciais preenchidas sem expor a senha');
     if (r) tl.reload(true);
   };
 
+  const hudVisible = isFullscreen && (hudOpen || hudPinned || Boolean(hudPop) || Boolean(needs));
+  const topSuggestedSecret = suggestedSecrets[0] || null;
+
   const screen = (
-    <div ref={wrapRef} className={'computer-screen' + (human ? ' human' : '')}>
+    <div
+      ref={wrapRef}
+      className={'computer-screen' + (human ? ' human' : '') + (isFullscreen ? ' is-fullscreen' : '') + (cssFs ? ' css-fullscreen' : '')}
+      data-comp-fullscreen={isFullscreen ? '1' : '0'}
+    >
       {running ? (
         <>
           <iframe
@@ -809,6 +917,142 @@ export default function Computer() {
             badge={cursorBadge}
             ripples={ripples}
           />
+          {isFullscreen && (
+            <>
+              <button
+                type="button"
+                className={'comp-fs-handle' + (hudVisible ? ' off' : '')}
+                aria-label="Mostrar controles"
+                title="Mostrar controles (H)"
+                data-fs-handle="1"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => { e.stopPropagation(); bumpHud(); }}
+              >
+                <span className={'nav-dot ' + (human ? 'warn' : 'ok')} />
+                <span>{human ? 'Você' : 'Bot'}</span>
+                <ChevronDown size={14} />
+              </button>
+
+              <div
+                ref={hudWrapRef}
+                className={'comp-fs-hud' + (hudVisible ? '' : ' hidden')}
+                data-fs-hud="1"
+                data-fs-hud-open={hudVisible ? '1' : '0'}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseMove={() => { if (!hudPinned && !hudPop && !needs) bumpHud(); }}
+              >
+                <div className="comp-fs-cap">
+                  <span className="comp-fs-st">
+                    <span className={'nav-dot ' + (human ? 'warn' : 'ok')} />
+                    <span className="comp-fs-st-lbl">{human ? t('comp.youHaveControl') : 'Bot no controle'}</span>
+                  </span>
+                  <span className="comp-fs-sep" />
+                  <button
+                    type="button"
+                    className={'comp-fs-btn press ' + (human ? 'warn' : 'pri')}
+                    disabled={busy === 'ctrl'}
+                    onClick={toggleControl}
+                    data-fs-ctrl="1"
+                  >
+                    {human ? <Eye size={15} /> : <Hand size={15} />}
+                    <span className="comp-fs-lbl">{human ? t('comp.releaseControl') : t('comp.takeControl')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="comp-fs-btn icon press"
+                    title="Teclado remoto"
+                    aria-label="Teclado remoto"
+                    disabled={!human}
+                    onClick={openViewerKeyboard}
+                    data-fs-kbd="1"
+                  >
+                    <Keyboard size={16} />
+                  </button>
+                  <div className="comp-popw">
+                    <button
+                      type="button"
+                      className={'comp-fs-btn icon press' + (hudPop === 'vault' ? ' active' : '')}
+                      title="Cofre"
+                      aria-label="Cofre"
+                      aria-haspopup="menu"
+                      aria-expanded={hudPop === 'vault'}
+                      onClick={() => setHudPop((p) => (p === 'vault' ? null : 'vault'))}
+                      data-fs-vault-btn="1"
+                    >
+                      <KeyRound size={16} />
+                      {suggestedSecrets.length > 0 && <span className="comp-sug-dot" />}
+                    </button>
+                    {hudPop === 'vault' && (
+                      <div className="comp-pop comp-fs-pop" role="menu" data-fs-vault-pop="1">
+                        <VaultListContent secrets={loginSecrets} currentDomain={currentDomain} busy={busy} onFill={fillFromVault} />
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className={'comp-fs-btn icon press' + (hudPinned ? ' active' : '')}
+                    title={hudPinned ? 'Desafixar HUD' : 'Fixar HUD'}
+                    aria-label={hudPinned ? 'Desafixar HUD' : 'Fixar HUD'}
+                    aria-pressed={hudPinned}
+                    onClick={() => setHudPinned((v) => !v)}
+                    data-fs-pin="1"
+                  >
+                    <Pin size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="comp-fs-btn icon press"
+                    title="Sair da tela cheia (Esc)"
+                    aria-label="Sair da tela cheia"
+                    onClick={exitFullscreen}
+                    data-fs-exit="1"
+                  >
+                    <Minimize2 size={16} />
+                  </button>
+                  <span className="comp-fs-sep" />
+                  <button
+                    type="button"
+                    className="comp-fs-btn icon press"
+                    title="Recolher controles (H)"
+                    aria-label="Recolher controles"
+                    disabled={Boolean(needs)}
+                    onClick={() => { setHudPinned(false); setHudPop(null); clearHudTimer(); setHudOpen(false); }}
+                    data-fs-hide="1"
+                  >
+                    <ChevronUp size={16} />
+                  </button>
+                </div>
+
+                {needs && (
+                  <div className="comp-fs-need" role="alert" data-fs-need="1">
+                    <span className="comp-fs-need-ic"><AlertTriangle size={15} /></span>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <b className="ellipsis" style={{ display: 'block' }}>{d.needsHuman.reason || t('comp.needsYou')}</b>
+                    </div>
+                    {!human ? (
+                      <button type="button" className="comp-tbtn pri press" disabled={busy === 'ctrl'} onClick={toggleControl}>
+                        <Hand size={14} /><span>{t('comp.takeControl')}</span>
+                      </button>
+                    ) : (
+                      <>
+                        {topSuggestedSecret && (
+                          <button type="button" className="comp-tbtn pri press" disabled={busy === 'fill'} onClick={() => fillFromVault(topSuggestedSecret, true)}>
+                            <KeyRound size={14} /><span>Preencher {topSuggestedSecret.label || topSuggestedSecret.name}</span>
+                          </button>
+                        )}
+                        <button type="button" className="comp-tbtn ok press" disabled={busy === 'res'} onClick={() => resolveHuman('done')}>
+                          <Check size={14} /><span>Concluí, devolver</span>
+                        </button>
+                      </>
+                    )}
+                    <button type="button" className="comp-tbtn icon press" title={t('comp.skip')} aria-label={t('comp.skip')} disabled={busy === 'res'} onClick={() => resolveHuman('skip')}>
+                      <SkipForward size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </>
       ) : (
         <div className="computer-off">
