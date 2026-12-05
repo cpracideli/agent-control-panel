@@ -3742,3 +3742,12 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
     transition: none;
   }
 }
+
+/* Mobile: no frosted/blurred band at the top. The header area behind the status bar and the
+   toolbar is a clean fade of the page colour (no backdrop blur), and the collapsed page bar is solid. */
+@media (max-width: 820px) {
+  .chat-head::before, .topbar::before {
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+  .topbar.collapsed::before { background: var(--bg) !important; }
+}
