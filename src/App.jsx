@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, BarChart3, Bell, BellRing, Bot, Brain, CalendarClock, CheckSquare, ChevronLeft, ChevronRight, Download, FileCode2, FolderArchive, FolderGit2, Gauge, GitBranch, Inbox, LayoutDashboard, KeyRound, Languages, LayoutGrid, LogOut, MessageSquare, Monitor, Moon, PanelBottom, PhoneCall, Plug, RefreshCw, ScrollText, Search, Send, Sparkles, SquareTerminal, Sun, UserRound, Wand2, WifiOff } from 'lucide-react';
+import { Activity, BarChart3, Bell, BellRing, Bot, Brain, CalendarClock, CheckSquare, ChevronLeft, ChevronRight, Download, FileCode2, FolderArchive, FolderGit2, Gauge, GitBranch, Inbox, LayoutDashboard, KeyRound, Languages, LayoutGrid, LogOut, MessageSquare, Monitor, Moon, PanelBottom, PhoneCall, Pin, Plug, RefreshCw, ScrollText, Search, Send, Settings, Sparkles, SquareTerminal, Sun, UserRound, Wand2, WifiOff } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { api, bridge, prefs, setUnauthorizedHandler } from './api.js';
 import { DEFAULT_DOCK, DockSettingsModal, isSameList, normalizeDock } from './DockSettings.jsx';
@@ -35,22 +35,25 @@ import Schedules from './pages/Schedules.jsx';
 import Envs from './pages/Envs.jsx';
 import Logs from './pages/Logs.jsx';
 
-const PAGE_GROUPS = ['work', 'auto', 'knowledge', 'system'];
+const PRIMARY_IDS = ['command', 'chat', 'board', 'inbox', 'dashboards', 'bots', 'projects'];
+const TOOLS_IDS = ['computer', 'calls', 'schedules', 'workflows', 'artifacts', 'skills', 'memory'];
+const SYSTEM_IDS = ['status', 'usage', 'providers', 'mcp', 'envs', 'logs', 'overview'];
+const PINNABLE_SET = new Set([...TOOLS_IDS, ...SYSTEM_IDS]);
 
 const PAGES = [
-  { id: 'command', group: 'work', icon: LayoutDashboard, el: Command },
-  { id: 'chat', group: 'work', icon: MessageSquare, el: Chat },
-  { id: 'projects', group: 'work', icon: FolderGit2, el: Projects },
-  { id: 'calls', group: 'work', icon: PhoneCall, el: Calls },
-  { id: 'board', group: 'work', icon: CheckSquare, el: Board },
-  { id: 'bots', group: 'work', icon: Bot, el: Bots },
-  { id: 'computer', group: 'work', icon: Monitor, el: Computer },
-  { id: 'schedules', group: 'auto', icon: CalendarClock, el: Schedules },
-  { id: 'workflows', group: 'auto', icon: GitBranch, el: Workflows },
-  { id: 'dashboards', group: 'knowledge', icon: FileCode2, el: Dashboards },
-  { id: 'artifacts', group: 'knowledge', icon: FolderArchive, el: Artifacts },
-  { id: 'skills', group: 'knowledge', icon: Wand2, el: Skills },
-  { id: 'memory', group: 'knowledge', icon: Brain, el: Memory },
+  { id: 'command', group: 'primary', icon: LayoutDashboard, el: Command },
+  { id: 'chat', group: 'primary', icon: MessageSquare, el: Chat },
+  { id: 'board', group: 'primary', icon: CheckSquare, el: Board },
+  { id: 'dashboards', group: 'primary', icon: FileCode2, el: Dashboards },
+  { id: 'bots', group: 'primary', icon: Bot, el: Bots },
+  { id: 'projects', group: 'primary', icon: FolderGit2, el: Projects },
+  { id: 'computer', group: 'tools', icon: Monitor, el: Computer },
+  { id: 'calls', group: 'tools', icon: PhoneCall, el: Calls },
+  { id: 'schedules', group: 'tools', icon: CalendarClock, el: Schedules },
+  { id: 'workflows', group: 'tools', icon: GitBranch, el: Workflows },
+  { id: 'artifacts', group: 'tools', icon: FolderArchive, el: Artifacts },
+  { id: 'skills', group: 'tools', icon: Wand2, el: Skills },
+  { id: 'memory', group: 'tools', icon: Brain, el: Memory },
   { id: 'status', group: 'system', icon: Activity, el: Status },
   { id: 'usage', group: 'system', icon: BarChart3, el: Usage },
   { id: 'providers', group: 'system', icon: Sparkles, el: Providers },
@@ -59,6 +62,21 @@ const PAGES = [
   { id: 'logs', group: 'system', icon: ScrollText, el: Logs },
   { id: 'overview', group: 'system', icon: Gauge, el: Overview },
 ];
+const PAGE_BY_ID = Object.fromEntries(PAGES.map((p) => [p.id, p]));
+
+const readPinnedNav = () => {
+  try {
+    const raw = store.get('acp_nav_pins');
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((id) => PINNABLE_SET.has(id)) : [];
+  } catch { return []; }
+};
+const readBoolPref = (key, fallback) => {
+  const raw = store.get(key);
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  return fallback;
+};
 
 // Links gerados pela ponte usam #/pages[/ID] (nome público da aba) e #/traces[/ID] (sub-aba Fluxo ao Vivo em Command).
 const PAGE_ALIASES = { pages: 'dashboards', traces: 'command' };
@@ -289,10 +307,56 @@ function DesktopNotifButton() {
   );
 }
 
+function NavLiveAlerts({ navStatus, pins = [], go, onClose, mobile }) {
+  const { t } = useI18n();
+  const wa = useWaCalls();
+  const showComputer = Boolean(navStatus?.computerNeedsHuman) && (mobile || !pins.includes('computer'));
+  const showCall = Boolean(wa && (wa.incoming || wa.activeCall)) && (mobile || !pins.includes('calls'));
+  if (!showComputer && !showCall) return null;
+  return (
+    <div className={'nav-live-stack' + (mobile ? ' mobile' : '')}>
+      {showComputer && (
+        <button
+          type="button"
+          className="nav-live-card err press"
+          onClick={() => { go('computer'); onClose?.(); }}
+        >
+          <Monitor size={mobile ? 19 : 17} />
+          <span className="nav-live-txt">
+            <b>{t('nav.liveComputer')}</b>
+            <small className="muted ellipsis">{navStatus.computerReason || t('nav.liveComputerSub')}</small>
+          </span>
+        </button>
+      )}
+      {showCall && (
+        <button
+          type="button"
+          className={'nav-live-card ' + (wa.incoming ? 'err' : 'ok') + ' press'}
+          onClick={() => { go('calls'); onClose?.(); }}
+        >
+          <PhoneCall size={mobile ? 19 : 17} />
+          <span className="nav-live-txt">
+            <b>{wa.incoming ? t('nav.liveCallIn') : t('nav.liveCall')}</b>
+            <small className="muted ellipsis">{wa.incoming?.from || wa.activeCall?.from || t('nav.calls')}</small>
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ToolsClosedDot({ navStatus }) {
+  const wa = useWaCalls();
+  if (navStatus?.computerNeedsHuman || wa?.incoming) return <span className="nav-dot err" />;
+  if (wa?.activeCall) return <span className="nav-dot ok" />;
+  return null;
+}
+
 // Pages + appearance + account. Root of the "Mais" tab, and also the sheet behind the avatar.
-function MoreList({ me, page, go, install, logout, onClose, dock, morePages, openDockSettings, openSearch, openInbox, inboxCount }) {
+function MoreList({ me, page, go, install, logout, onClose, dock, morePages, openDockSettings, openSearch, openInbox, inboxCount, navStatus }) {
   const { t } = useI18n();
   const notif = useNotifications();
+  const [sysView, setSysView] = useState(false);
   const notifSub = !notif.supported
     ? t('notif.unsupported')
     : notif.permission === 'denied'
@@ -303,8 +367,39 @@ function MoreList({ me, page, go, install, logout, onClose, dock, morePages, ope
   const showSearchShortcut = !dock.includes('search');
   const showInboxShortcut = !dock.includes('inbox');
   const dockLabel = (id) => (t('dock.label.' + id) !== 'dock.label.' + id ? t('dock.label.' + id) : t('nav.' + id));
+  const primaryItems = PRIMARY_IDS.filter((id) => id !== 'inbox').map((id) => PAGE_BY_ID[id]).filter((p) => p && morePages.some((m) => m.id === p.id));
+  const toolsItems = TOOLS_IDS.map((id) => PAGE_BY_ID[id]).filter((p) => p && morePages.some((m) => m.id === p.id));
+  const systemItems = SYSTEM_IDS.map((id) => PAGE_BY_ID[id]).filter(Boolean);
+
+  if (sysView) {
+    return (
+      <div className="more-sys-view">
+        <button type="button" className="more-back press" onClick={() => setSysView(false)}>
+          <ChevronLeft size={20} strokeWidth={2.4} />
+          <span>{t('nav.more')}</span>
+        </button>
+        <h2 className="more-sub-title">{t('nav.g.system')}</h2>
+        <div className="group">
+          {systemItems.map(({ id, icon: Icon }) => (
+            <button key={id} type="button" className={'group-row press' + (id === page ? ' on' : '')} onClick={() => { go(id); setSysView(false); onClose?.(); }}>
+              <span className={'row-ic ic-' + id}><Icon size={17} /></span>
+              <span className="grow">
+                <b>{t('nav.' + id)}</b>
+                <small className="muted ellipsis">{t('nav.sub.' + id)}</small>
+              </span>
+              {id === 'overview' && navStatus?.offline && <span className="nav-dot err" style={{ marginRight: 4 }} />}
+              <ChevronRight size={17} className="chev" />
+            </button>
+          ))}
+        </div>
+        <p className="muted small more-sys-hint">{t('nav.systemHint')}</p>
+      </div>
+    );
+  }
+
   return (
     <>
+      <NavLiveAlerts navStatus={navStatus} go={go} onClose={onClose} mobile />
       {(showSearchShortcut || showInboxShortcut) && (
         <>
           <div className="group-label">Atalhos rápidos</div>
@@ -319,35 +414,64 @@ function MoreList({ me, page, go, install, logout, onClose, dock, morePages, ope
             {showInboxShortcut && (
               <button type="button" className="group-row press" onClick={() => { onClose?.(); openInbox(); }}>
                 <span className="row-ic ic-inbox"><Inbox size={17} /></span>
-                <span className="grow"><b>{t('dock.sub.inbox')}</b></span>
-                {inboxCount > 0 && <span className="nav-dot err" style={{ marginRight: 6 }} />}
+                <span className="grow"><b>{t('nav.inbox')}</b></span>
+                {inboxCount > 0 && <span className="nav-count">{inboxCount > 99 ? '99+' : inboxCount}</span>}
                 <ChevronRight size={17} className="chev" />
               </button>
             )}
           </div>
         </>
       )}
-      {PAGE_GROUPS.map((g) => {
-        const items = morePages.filter((p) => p.group === g);
-        if (!items.length) return null;
-        return (
-          <div key={g}>
-            <div className="group-label">{t('nav.g.' + g)}</div>
-            <div className="group">
-              {items.map(({ id, icon: Icon }) => (
-                <button key={id} className={'group-row press' + (id === page ? ' on' : '')} onClick={() => { go(id); onClose?.(); }}>
-                  <span className={'row-ic ic-' + id}><Icon size={17} /></span>
-                  <span className="grow">
-                    <b>{t('nav.' + id)}</b>
-                    <small className="muted ellipsis">{t('nav.sub.' + id)}</small>
-                  </span>
-                  <ChevronRight size={17} className="chev" />
-                </button>
-              ))}
-            </div>
+      {primaryItems.length > 0 && (
+        <div>
+          <div className="group-label">{t('nav.g.primary')}</div>
+          <div className="group">
+            {primaryItems.map(({ id, icon: Icon }) => (
+              <button key={id} type="button" className={'group-row press' + (id === page ? ' on' : '')} onClick={() => { go(id); onClose?.(); }}>
+                <span className={'row-ic ic-' + id}><Icon size={17} /></span>
+                <span className="grow">
+                  <b>{t('nav.' + id)}</b>
+                  <small className="muted ellipsis">{t('nav.sub.' + id)}</small>
+                </span>
+                <ChevronRight size={17} className="chev" />
+              </button>
+            ))}
           </div>
-        );
-      })}
+        </div>
+      )}
+      {toolsItems.length > 0 && (
+        <div>
+          <div className="group-label">{t('nav.g.tools')}</div>
+          <div className="group">
+            {toolsItems.map(({ id, icon: Icon }) => (
+              <button key={id} type="button" className={'group-row press' + (id === page ? ' on' : '')} onClick={() => { go(id); onClose?.(); }}>
+                <span className={'row-ic ic-' + id}><Icon size={17} /></span>
+                <span className="grow">
+                  <b>{t('nav.' + id)}</b>
+                  <small className="muted ellipsis">{t('nav.sub.' + id)}</small>
+                </span>
+                {id === 'computer' && navStatus?.computerNeedsHuman && <span className="nav-dot err" style={{ marginRight: 4 }} />}
+                {id === 'calls' && <CallStatusDot inline />}
+                <ChevronRight size={17} className="chev" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="group more-sys-group">
+        <button type="button" className={'group-row press' + (SYSTEM_IDS.includes(page) ? ' on' : '')} onClick={() => setSysView(true)} data-more-system="1">
+          <span className="row-ic ic-system"><Settings size={17} /></span>
+          <span className="grow">
+            <b>{t('nav.g.system')}</b>
+            <small className="muted ellipsis">{t('nav.systemSub')}</small>
+          </span>
+          <span className={'nav-sys-pill ' + (navStatus?.offline ? 'err' : 'ok')}>
+            <span className={'nav-dot ' + (navStatus?.offline ? 'err' : 'ok')} />
+            {navStatus?.offline ? t('nav.systemOffline') : 'ok'}
+          </span>
+          <ChevronRight size={17} className="chev" />
+        </button>
+      </div>
       <div className="group-label">{t('nav.appearance')}</div>
       <div className="group">
         <div className="group-row"><span className="row-ic ic-theme"><Moon size={17} /></span><span className="grow">{t('theme.label')}</span><ThemeSwitch labels /></div>
@@ -514,7 +638,25 @@ export default function App() {
   const openMoreSheet = useCallback(() => setMore(true), []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(() => isInboxHash());
-  const [navStatus, setNavStatus] = useState({ running: 0, webRunning: 0, unread: 0, pendingPrompts: 0, inboxCount: 0, computerNeedsHuman: false, computerRunning: false, openTickets: 0, offline: false });
+  const [pinnedNav, setPinnedNav] = useState(() => readPinnedNav());
+  const [toolsOpen, setToolsOpen] = useState(() => readBoolPref('acp_nav_tools_open', true));
+  const [sysOpen, setSysOpen] = useState(() => readBoolPref('acp_nav_sys_open', false));
+  const [navStatus, setNavStatus] = useState({ running: 0, webRunning: 0, unread: 0, pendingPrompts: 0, inboxCount: 0, computerNeedsHuman: false, computerReason: '', computerRunning: false, openTickets: 0, offline: false });
+
+  const togglePin = useCallback((id) => {
+    if (!PINNABLE_SET.has(id)) return;
+    setPinnedNav((cur) => {
+      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      store.set('acp_nav_pins', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+  const toggleTools = useCallback(() => {
+    setToolsOpen((v) => { const n = !v; store.set('acp_nav_tools_open', n ? '1' : '0'); return n; });
+  }, []);
+  const toggleSys = useCallback(() => {
+    setSysOpen((v) => { const n = !v; store.set('acp_nav_sys_open', n ? '1' : '0'); return n; });
+  }, []);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -597,7 +739,9 @@ export default function App() {
           running: o.running?.length || 0,
           webRunning: Array.isArray(o.webRunning) ? o.webRunning.length : 0,
           unread: o.unread || 0, pendingPrompts: o.pendingPrompts || 0, inboxCount: o.inboxCount || 0,
-          computerNeedsHuman: Boolean(o.computer?.needsHuman), computerRunning: o.computer?.status === 'running',
+          computerNeedsHuman: Boolean(o.computer?.needsHuman),
+          computerReason: o.computer?.reason || o.computer?.needHuman?.reason || '',
+          computerRunning: o.computer?.status === 'running',
           openTickets: o.openTickets || 0, offline: false,
         }))
         .catch(() => !stop && setNavStatus((s) => ({ ...s, offline: true })));
@@ -738,7 +882,7 @@ export default function App() {
       ? 'inbox'
       : nav.tab;
   const dockIndex = dock.indexOf(activeDockId);
-  const moreProps = { me, page, go, install, logout, dock, morePages, openDockSettings: () => setDockModal(true), openSearch: () => { setInboxOpen(false); setSearchOpen(true); }, openInbox: () => { setSearchOpen(false); setInboxOpen(true); }, inboxCount: navStatus.inboxCount };
+  const moreProps = { me, page, go, install, logout, dock, morePages, openDockSettings: () => setDockModal(true), openSearch: () => { setInboxOpen(false); setSearchOpen(true); }, openInbox: () => { setSearchOpen(false); setInboxOpen(true); }, inboxCount: navStatus.inboxCount, navStatus };
   const renderScreen = (id, depth, isTop, cls, prev) => (
     <Screen key={id} id={id} depth={depth} isTop={isTop} active={tabOf(id) === nav.tab} cls={cls}
       backLabel={prev ? t('nav.' + prev) : ''} onBack={() => stackNav.pop()}
@@ -750,42 +894,126 @@ export default function App() {
     || (id === 'computer' && (navStatus.computerNeedsHuman ? 'err' : navStatus.computerRunning && 'ok'))
     || (id === 'overview' && navStatus.offline && 'err');
 
+  const renderNavItem = (id, { pinnable = false, pinned = false } = {}) => {
+    if (id === 'inbox') {
+      const active = inboxOpen;
+      return (
+        <div key="inbox" className={'nav-item-row' + (active ? ' active' : '')}>
+          <button
+            type="button"
+            className={'nav-item' + (active ? ' active' : '')}
+            onClick={() => { setSearchOpen(false); setInboxOpen(true); }}
+            aria-current={active ? 'page' : undefined}
+          >
+            <span className="row-ic ic-inbox"><Inbox size={16} /></span>
+            <span className="grow">{t('nav.inbox')}</span>
+            {navStatus.inboxCount > 0 && <span className="nav-count">{navStatus.inboxCount > 99 ? '99+' : navStatus.inboxCount}</span>}
+          </button>
+        </div>
+      );
+    }
+    const pg = PAGE_BY_ID[id];
+    if (!pg) return null;
+    const Icon = pg.icon;
+    const active = id === page && !inboxOpen;
+    return (
+      <div key={id} className={'nav-item-row' + (active ? ' active' : '')}>
+        <button
+          type="button"
+          className={'nav-item' + (active ? ' active' : '')}
+          onClick={() => { setInboxOpen(false); go(id); }}
+          aria-current={active ? 'page' : undefined}
+        >
+          <span className={'row-ic ic-' + id}><Icon size={16} /></span>
+          <span className="grow">{t('nav.' + id)}</span>
+          {id === 'chat' && (navStatus.pendingPrompts > 0
+            ? <span className="nav-dot err" aria-label={t('prp.pending')} />
+            : (navStatus.webRunning > 0 || navStatus.unread > 0) && <span className="nav-dot warn" aria-label={t('common.running')} />)}
+          {id === 'calls' && <CallStatusDot inline />}
+          {id === 'computer' && (navStatus.computerNeedsHuman
+            ? <span className="nav-dot err" aria-label={t('comp.needsYou')} />
+            : navStatus.computerRunning && <span className="nav-dot ok" aria-label={t('comp.running')} />)}
+          {id === 'overview' && navStatus.offline && <span className="nav-dot err" aria-label={t('ov.offline')} />}
+        </button>
+        {pinnable && (
+          <button
+            type="button"
+            className={'nav-pin' + (pinned ? ' on' : '')}
+            onClick={() => togglePin(id)}
+            aria-label={pinned ? t('nav.unpin') : t('nav.pin')}
+            title={pinned ? t('nav.unpin') : t('nav.pin')}
+            data-pin={id}
+          >
+            <Pin size={13} />
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const toolsList = TOOLS_IDS.filter((id) => !pinnedNav.includes(id));
+  const systemList = SYSTEM_IDS.filter((id) => !pinnedNav.includes(id));
+  const toolsHasActive = !toolsOpen && toolsList.includes(page) && !inboxOpen;
+  const sysHasActive = !sysOpen && systemList.includes(page) && !inboxOpen;
+
   return (
     <NotificationsProvider authed={Boolean(authed)}>
     <WaCallsProvider authed={Boolean(authed)}>
     <div className={'shell' + (page === 'chat' ? ' on-chat' : '') + (nav.anim ? ' navigating' : '')}>
       <aside className="nav">
         <div className="brand"><img src="/pwa-192.png" alt="" width="26" height="26" className="app-icon sm" />Agent Control</div>
-        <div className="row" style={{ padding: '0 10px 8px', gap: 6 }}>
-          <button type="button" className="ghost small grow" style={{ justifyContent: 'flex-start', gap: 6 }} onClick={() => setSearchOpen(true)} title="Busca Global (Cmd+K)">
-            <Search size={14} /><span>Buscar</span><span className="muted" style={{ marginLeft: 'auto', fontSize: 11 }}>⌘K</span>
-          </button>
-          <button type="button" className="ghost small" style={{ position: 'relative', padding: '6px 9px' }} onClick={() => setInboxOpen(true)} title="Central de Decisões (Inbox)">
-            <Inbox size={15} />
-            {navStatus.inboxCount > 0 && <span className="nav-dot err" style={{ position: 'absolute', top: 3, right: 3 }} />}
+        <div className="nav-top-bar">
+          <button type="button" className="nav-search-btn" onClick={() => setSearchOpen(true)} title="Busca Global (Cmd+K)">
+            <Search size={15} /><span>{t('nav.search')}</span><kbd className="nav-kbd">⌘K</kbd>
           </button>
           <DesktopNotifButton />
         </div>
-        <nav>
-          {PAGE_GROUPS.map((g) => (
-            <div key={g} className="nav-group">
-              <div className="nav-group-label">{t('nav.g.' + g)}</div>
-              {PAGES.filter((p) => p.group === g).map(({ id, icon: Icon }) => (
-                <button key={id} className={'nav-item' + (id === page ? ' active' : '')} onClick={() => go(id)} aria-current={id === page ? 'page' : undefined}>
-                  <span className={'row-ic ic-' + id}><Icon size={15} /></span>
-                  <span className="grow">{t('nav.' + id)}</span>
-                  {id === 'chat' && (navStatus.pendingPrompts > 0
-                    ? <span className="nav-dot err" aria-label={t('prp.pending')} />
-                    : (navStatus.webRunning > 0 || navStatus.unread > 0) && <span className="nav-dot warn" aria-label={t('common.running')} />)}
-                  {id === 'calls' && <CallStatusDot inline />}
-                  {id === 'computer' && (navStatus.computerNeedsHuman
-                    ? <span className="nav-dot err" aria-label={t('comp.needsYou')} />
-                    : navStatus.computerRunning && <span className="nav-dot ok" aria-label={t('comp.running')} />)}
-                  {id === 'overview' && navStatus.offline && <span className="nav-dot err" aria-label={t('ov.offline')} />}
-                </button>
-              ))}
+        <nav className="nav-scroll">
+          <div className="nav-primary">
+            {PRIMARY_IDS.map((id) => renderNavItem(id))}
+            {pinnedNav.map((id) => renderNavItem(id, { pinnable: true, pinned: true }))}
+          </div>
+          <NavLiveAlerts navStatus={navStatus} pins={pinnedNav} go={(id) => { setInboxOpen(false); go(id); }} />
+          {toolsList.length > 0 && (
+            <div className="nav-sec-wrap">
+              <button
+                type="button"
+                className={'nav-sec' + (toolsHasActive ? ' has-active' : '')}
+                aria-expanded={toolsOpen}
+                onClick={toggleTools}
+                data-nav-sec="tools"
+              >
+                <ChevronRight size={14} className="nav-chev" />
+                <span className="grow">{t('nav.g.tools')}</span>
+                {!toolsOpen && <ToolsClosedDot navStatus={navStatus} />}
+                <span className="nav-sec-st muted">{toolsList.length}</span>
+              </button>
+              <div className={'nav-collap' + (toolsOpen ? ' open' : '')} aria-hidden={!toolsOpen}>
+                <div>{toolsList.map((id) => renderNavItem(id, { pinnable: true, pinned: false }))}</div>
+              </div>
             </div>
-          ))}
+          )}
+          {systemList.length > 0 && (
+            <div className="nav-sec-wrap">
+              <button
+                type="button"
+                className={'nav-sec' + (sysHasActive ? ' has-active' : '')}
+                aria-expanded={sysOpen}
+                onClick={toggleSys}
+                data-nav-sec="system"
+              >
+                <ChevronRight size={14} className="nav-chev" />
+                <span className="grow">{t('nav.g.system')}</span>
+                <span className={'nav-sec-st ' + (navStatus.offline ? 'err' : 'ok')}>
+                  <span className={'nav-dot ' + (navStatus.offline ? 'err' : 'ok')} />
+                  {navStatus.offline ? t('nav.systemOffline') : t('nav.systemOk')}
+                </span>
+              </button>
+              <div className={'nav-collap' + (sysOpen ? ' open' : '')} aria-hidden={!sysOpen}>
+                <div>{systemList.map((id) => renderNavItem(id, { pinnable: true, pinned: false }))}</div>
+              </div>
+            </div>
+          )}
         </nav>
         <div className="nav-foot">
           {install && <button className="nav-item" onClick={install}><Download size={17} />{t('pwa.install')}</button>}
@@ -822,7 +1050,12 @@ export default function App() {
                 aria-current={!action && active ? 'page' : undefined}
                 aria-expanded={action ? active : undefined}
               >
-                <span className="dock-ic"><Icon size={21} strokeWidth={active ? 2.3 : 1.9} />{dot ? <span className={'nav-dot ' + dot} /> : id === 'calls' ? <CallStatusDot /> : null}</span><span>{t('dock.label.' + id) !== 'dock.label.' + id ? t('dock.label.' + id) : t('nav.' + id)}</span>
+                <span className="dock-ic">
+                  <Icon size={21} strokeWidth={active ? 2.3 : 1.9} />
+                  {id === 'inbox' && navStatus.inboxCount > 0
+                    ? <span className="dock-badge">{navStatus.inboxCount > 99 ? '99+' : navStatus.inboxCount}</span>
+                    : dot ? <span className={'nav-dot ' + dot} /> : id === 'calls' ? <CallStatusDot /> : null}
+                </span><span>{t('dock.label.' + id) !== 'dock.label.' + id ? t('dock.label.' + id) : t('nav.' + id)}</span>
               </button>
             );
           })}

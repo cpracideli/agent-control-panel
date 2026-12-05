@@ -13,6 +13,7 @@ const PALETTE_PAGES = [
   { id: 'projects', icon: FolderGit2, kw: 'projetos projects repo github codigo workspace env variaveis git branch' },
   { id: 'calls', icon: PhoneCall, kw: 'ligacoes chamadas telefone whatsapp voz discador wacalls' },
   { id: 'board', icon: CheckSquare, kw: 'board tarefas kanban tickets pendencias' },
+  { id: 'inbox', icon: Inbox, kw: 'aguardando inbox aprovacoes rascunhos decisoes pendentes' },
   { id: 'schedules', icon: CalendarClock, kw: 'agendamentos rotinas cron webhook watch horario' },
   { id: 'workflows', icon: GitBranch, kw: 'fluxos workflows automacao pipeline' },
   { id: 'dashboards', icon: FileCode2, kw: 'mini-apps paginas html dashboards' },
@@ -38,7 +39,7 @@ const QUICK_ACTIONS = [
   { id: 'new-schedule', label: 'Nova rotina', sub: 'Agendar tarefa automática ou webhook', icon: CalendarClock, page: 'schedules', event: 'acp:new-schedule' },
 ];
 
-const DEFAULT_PALETTE_IDS = ['command', 'chat', 'projects', 'board', 'schedules', 'dashboards', 'envs', 'status'];
+const DEFAULT_PALETTE_IDS = ['command', 'chat', 'board', 'inbox', 'dashboards', 'bots', 'projects', 'status'];
 
 const GROUP_META = [
   ['projects', 'Projetos', FolderGit2, 'projects'],
@@ -137,6 +138,11 @@ export function GlobalSearchModal({ onClose, go }) {
   };
 
   const jump = (pageId, item, groupKey) => {
+    if (pageId === 'inbox') {
+      window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { hash: '#/inbox' } }));
+      onClose();
+      return;
+    }
     if (pageId === 'chat' && item?.id?.startsWith('web:')) {
       const hash = '#/chat/' + encodeURIComponent(item.id.slice(4));
       window.dispatchEvent(new CustomEvent('acp:navigate', { detail: { chatId: item.id, hash } }));

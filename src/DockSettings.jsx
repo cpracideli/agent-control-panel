@@ -3,7 +3,7 @@ import { GripVertical, Minus, Plus, RotateCcw } from 'lucide-react';
 import { useI18n } from './i18n.jsx';
 import { Modal, haptic, useToast } from './ui.jsx';
 
-export const DEFAULT_DOCK = ['chat', 'bots', 'usage', 'overview', 'more'];
+export const DEFAULT_DOCK = ['command', 'chat', 'board', 'inbox', 'more'];
 export const MIN_DOCK = 1;
 export const MAX_DOCK = 5;
 
