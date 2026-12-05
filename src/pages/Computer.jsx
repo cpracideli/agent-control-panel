@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, ChevronUp, Clock, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2 } from 'lucide-react';
+import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, ChevronUp, Clock, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2, WifiOff } from 'lucide-react';
 import { bridge } from '../api.js';
 import { store, useT } from '../i18n.jsx';
 import { Badge, Btn, Card, ErrorBox, Field, Modal, Sheet, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
@@ -398,14 +398,20 @@ function formatCursorBadge(ev, fillingLoginLabel) {
   return null;
 }
 
-function BotCursorOverlay({ visible, rect, fb, cursor, badge, ripples }) {
+function BotCursorOverlay({ visible, rect, fb, viewport, cursor, badge, ripples }) {
   if (!visible || !rect || rect.width <= 0 || rect.height <= 0) return null;
   if (!cursor && !ripples.length) return null;
 
   const refW = cursor?.w || fb?.w || 1280;
   const refH = cursor?.h || fb?.h || 800;
-  const tx = cursor ? Math.max(0, Math.min(rect.width, (cursor.x / refW) * rect.width)) : 0;
-  const ty = cursor ? Math.max(0, Math.min(rect.height, (cursor.y / refH) * rect.height)) : 0;
+  const vpX = viewport && Number(viewport.w) > 0 ? Number(viewport.x) || 0 : 0;
+  const vpY = viewport && Number(viewport.h) > 0 ? Number(viewport.y) || 0 : 0;
+  const vpW = viewport && Number(viewport.w) > 0 ? Number(viewport.w) : refW;
+  const vpH = viewport && Number(viewport.h) > 0 ? Number(viewport.h) : refH;
+  const mapX = (fbX) => Math.max(0, Math.min(rect.width, ((fbX - vpX) / vpW) * rect.width));
+  const mapY = (fbY) => Math.max(0, Math.min(rect.height, ((fbY - vpY) / vpH) * rect.height));
+  const tx = cursor ? mapX(cursor.x) : 0;
+  const ty = cursor ? mapY(cursor.y) : 0;
   const flipX = tx > rect.width - 190;
   const flipY = ty > rect.height - 76;
 
@@ -421,8 +427,8 @@ function BotCursorOverlay({ visible, rect, fb, cursor, badge, ripples }) {
       }}
     >
       {ripples.map((r) => {
-        const rx = Math.max(0, Math.min(rect.width, r.xNorm * rect.width));
-        const ry = Math.max(0, Math.min(rect.height, r.yNorm * rect.height));
+        const rx = mapX(r.xNorm * refW);
+        const ry = mapY(r.yNorm * refH);
         return (
           <div
             key={r.id}
@@ -505,12 +511,20 @@ export default function Computer() {
   const [cursorEnabled, setCursorEnabled] = useState(() => store.get(CURSOR_PREF_KEY) !== '0');
   const [canvasRect, setCanvasRect] = useState(null);
   const [fbSize, setFbSize] = useState({ w: 1280, h: 800 });
+  const [viewportRect, setViewportRect] = useState(null);
+  const [vncState, setVncState] = useState('connecting'); // 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'legacy'
+  const [vncAttempt, setVncAttempt] = useState(1);
+  const [sseState, setSseState] = useState('connecting'); // 'connecting' | 'ok' | 'error'
   const [cursor, setCursor] = useState(null);
   const [cursorBadge, setCursorBadge] = useState(null);
   const [ripples, setRipples] = useState([]);
   const [busy, run] = useAction();
   const frameRef = useRef(null);
   const wrapRef = useRef(null);
+  const vncDiscTimerRef = useRef(null);
+  const vncLegacyTimerRef = useRef(null);
+  const vncReconnectFallbackRef = useRef(null);
+  const vncProtocolSeenRef = useRef(false);
   const fbSizeRef = useRef(fbSize);
   fbSizeRef.current = fbSize;
   const cursorRef = useRef(cursor);
@@ -546,25 +560,82 @@ export default function Computer() {
     });
   }, []);
 
-  const requestCanvasRect = useCallback(() => {
+  const postViewer = useCallback((msg) => {
     const viewer = frameRef.current?.contentWindow;
-    if (!viewer) return;
-    viewer.postMessage({ type: 'computer-rect-request' }, window.location.origin);
+    if (!viewer) return false;
+    try {
+      viewer.postMessage(msg, window.location.origin);
+      return true;
+    } catch { return false; }
   }, []);
 
+  const clearVncTimers = useCallback(() => {
+    if (vncDiscTimerRef.current) { clearTimeout(vncDiscTimerRef.current); vncDiscTimerRef.current = null; }
+    if (vncLegacyTimerRef.current) { clearTimeout(vncLegacyTimerRef.current); vncLegacyTimerRef.current = null; }
+    if (vncReconnectFallbackRef.current) { clearTimeout(vncReconnectFallbackRef.current); vncReconnectFallbackRef.current = null; }
+  }, []);
+
+  const requestCanvasRect = useCallback(() => {
+    postViewer({ type: 'computer-rect-request' });
+  }, [postViewer]);
+
+  const requestViewState = useCallback(() => {
+    postViewer({ type: 'computer-state-request' });
+  }, [postViewer]);
+
   const syncViewerControl = useCallback(() => {
-    const viewer = frameRef.current?.contentWindow;
-    if (!viewer) return;
-    viewer.postMessage({ type: 'viewOnly', value: !human }, window.location.origin);
-    if (human) viewer.postMessage({ type: 'computer-focus' }, window.location.origin);
-    viewer.postMessage({ type: 'computer-rect-request' }, window.location.origin);
-  }, [human]);
+    postViewer({ type: 'viewOnly', value: !human });
+    if (human) postViewer({ type: 'computer-focus' });
+    postViewer({ type: 'computer-rect-request' });
+    postViewer({ type: 'computer-state-request' });
+  }, [human, postViewer]);
+
+  const onViewerLoad = useCallback(() => {
+    syncViewerControl();
+    if (vncLegacyTimerRef.current) clearTimeout(vncLegacyTimerRef.current);
+    // Degradação graciosa: se o viewer antigo em produção não emitir eventos novos de status em 2,2s,
+    // esconde o skeleton para não bloquear o canvas.
+    vncLegacyTimerRef.current = setTimeout(() => {
+      vncLegacyTimerRef.current = null;
+      if (!vncProtocolSeenRef.current) {
+        setVncState((cur) => (cur === 'connecting' ? 'legacy' : cur));
+      }
+    }, 2200);
+  }, [syncViewerControl]);
+
+  const reconnectViewer = useCallback(() => {
+    clearVncTimers();
+    setVncState('reconnecting');
+    const sent = postViewer({ type: 'computer-reconnect' });
+    if (!sent || !vncProtocolSeenRef.current) {
+      setViewerKey((k) => k + 1);
+      return;
+    }
+    // Se o viewer não responder em 1,8s, recarrega o iframe como fallback seguro.
+    vncReconnectFallbackRef.current = setTimeout(() => {
+      vncReconnectFallbackRef.current = null;
+      setViewerKey((k) => k + 1);
+    }, 1800);
+  }, [clearVncTimers, postViewer]);
 
   useEffect(() => { syncViewerControl(); }, [syncViewerControl]);
 
   useEffect(() => {
-    if (!running) setCanvasRect(null);
-  }, [running]);
+    if (!running) {
+      clearVncTimers();
+      setCanvasRect(null);
+      setViewportRect(null);
+      setVncState('connecting');
+      setVncAttempt(1);
+      vncProtocolSeenRef.current = false;
+    } else {
+      setVncState('connecting');
+      setVncAttempt(1);
+      vncProtocolSeenRef.current = false;
+    }
+  }, [running, viewerKey, clearVncTimers]);
+
+  useEffect(() => () => clearVncTimers(), [clearVncTimers]);
 
   useEffect(() => {
     if (human || !running || !cursorEnabled) clearCursorVisuals();
@@ -579,13 +650,85 @@ export default function Computer() {
       if (!viewer || e.source !== viewer) return;
       const msg = e.data;
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'computer-connected') {
-        requestCanvasRect();
+
+      if (msg.type === 'computer-connecting') {
+        vncProtocolSeenRef.current = true;
+        if (vncDiscTimerRef.current) { clearTimeout(vncDiscTimerRef.current); vncDiscTimerRef.current = null; }
+        if (vncLegacyTimerRef.current) { clearTimeout(vncLegacyTimerRef.current); vncLegacyTimerRef.current = null; }
+        if (vncReconnectFallbackRef.current) { clearTimeout(vncReconnectFallbackRef.current); vncReconnectFallbackRef.current = null; }
+        const att = Number(msg.attempt) || 1;
+        setVncAttempt(att);
+        setVncState(msg.reconnect || att > 1 ? 'reconnecting' : 'connecting');
         return;
       }
+
+      if (msg.type === 'computer-connected') {
+        vncProtocolSeenRef.current = true;
+        clearVncTimers();
+        if (msg.fb && Number(msg.fb.w) > 0 && Number(msg.fb.h) > 0) {
+          setFbSize({ w: Number(msg.fb.w), h: Number(msg.fb.h) });
+        }
+        setVncState('connected');
+        requestCanvasRect();
+        requestViewState();
+        return;
+      }
+
+      if (msg.type === 'computer-disconnected') {
+        vncProtocolSeenRef.current = true;
+        if (vncLegacyTimerRef.current) { clearTimeout(vncLegacyTimerRef.current); vncLegacyTimerRef.current = null; }
+        if (vncReconnectFallbackRef.current) { clearTimeout(vncReconnectFallbackRef.current); vncReconnectFallbackRef.current = null; }
+        if (vncDiscTimerRef.current) clearTimeout(vncDiscTimerRef.current);
+        const att = Number(msg.attempt) || 1;
+        setVncAttempt(att);
+        // Contrato: se não vier computer-connecting em ~2,5s após disconnected, mostra Desconectado.
+        const waitMs = Math.max(1200, Math.min(2600, Number(msg.reconnectInMs) ? Number(msg.reconnectInMs) + 400 : 2500));
+        setVncState('reconnecting');
+        vncDiscTimerRef.current = setTimeout(() => {
+          vncDiscTimerRef.current = null;
+          setVncState('disconnected');
+        }, waitMs);
+        return;
+      }
+
+      if (msg.type === 'computer-view-state') {
+        vncProtocolSeenRef.current = true;
+        if (vncLegacyTimerRef.current) { clearTimeout(vncLegacyTimerRef.current); vncLegacyTimerRef.current = null; }
+        if (msg.fb && Number(msg.fb.w) > 0 && Number(msg.fb.h) > 0) {
+          setFbSize({ w: Number(msg.fb.w), h: Number(msg.fb.h) });
+        }
+        if (msg.viewport && Number(msg.viewport.w) > 0 && Number(msg.viewport.h) > 0) {
+          setViewportRect({ x: Number(msg.viewport.x) || 0, y: Number(msg.viewport.y) || 0, w: Number(msg.viewport.w), h: Number(msg.viewport.h) });
+        }
+        const att = Number(msg.attempt) || 1;
+        setVncAttempt(att);
+        if (msg.connected) {
+          clearVncTimers();
+          setVncState('connected');
+        } else if (msg.connecting) {
+          setVncState(att > 1 ? 'reconnecting' : 'connecting');
+        } else {
+          setVncState('disconnected');
+        }
+        return;
+      }
+
       if (msg.type === 'computer-canvas-rect') {
         if (msg.fb && Number(msg.fb.w) > 0 && Number(msg.fb.h) > 0) {
           setFbSize({ w: Number(msg.fb.w), h: Number(msg.fb.h) });
+        }
+        if (msg.viewport && Number(msg.viewport.w) > 0 && Number(msg.viewport.h) > 0) {
+          setViewportRect({ x: Number(msg.viewport.x) || 0, y: Number(msg.viewport.y) || 0, w: Number(msg.viewport.w), h: Number(msg.viewport.h) });
+        } else {
+          setViewportRect(null);
+        }
+        if (msg.connected === true) {
+          vncProtocolSeenRef.current = true;
+          clearVncTimers();
+          setVncState('connected');
+        } else if (msg.connected === false) {
+          vncProtocolSeenRef.current = true;
+          if (!vncDiscTimerRef.current) setVncState('disconnected');
         }
         const r = msg.rect;
         if (r && Number(r.width) > 0 && Number(r.height) > 0) {
@@ -602,7 +745,7 @@ export default function Computer() {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [requestCanvasRect]);
+  }, [requestCanvasRect, requestViewState, clearVncTimers]);
 
   const clearHudTimer = useCallback(() => {
     if (hudTimerRef.current) { clearTimeout(hudTimerRef.current); hudTimerRef.current = null; }
@@ -736,8 +879,11 @@ export default function Computer() {
 
   useEffect(() => {
     if (typeof EventSource === 'undefined') return undefined;
+    setSseState('connecting');
     const es = new EventSource(bridge.computerEventsUrl());
+    es.onopen = () => { setSseState('ok'); };
     es.onmessage = (m) => {
+      setSseState('ok');
       if (!m.data) return;
       let ev;
       try { ev = JSON.parse(m.data); } catch { return; }
@@ -779,7 +925,7 @@ export default function Computer() {
       }
     };
     es.onerror = () => {
-      // EventSource reconecta automaticamente; não poluir a UI.
+      setSseState('error');
     };
     return () => { try { es.close(); } catch {} };
   }, [clearCursorVisuals]);
@@ -957,11 +1103,28 @@ export default function Computer() {
     };
   }, [needs, d?.needsHuman, needTick, topSuggestedSecret, human, needFilled, t]);
 
+  const streamStatus = useMemo(() => {
+    if (!running) return null;
+    if (vncState === 'connected') return { kind: 'ok', label: `Conectado · ${fbSize.w}×${fbSize.h}`, state: 'connected' };
+    if (vncState === 'connecting') return { kind: 'muted', label: 'Conectando…', state: 'connecting' };
+    if (vncState === 'reconnecting') return { kind: 'warn', label: vncAttempt > 1 ? `Reconectando (#${vncAttempt})…` : 'Reconectando…', state: 'reconnecting' };
+    if (vncState === 'disconnected') return { kind: 'err', label: 'Desconectado', state: 'disconnected' };
+    return { kind: 'ok', label: 'Conectado', state: 'legacy' };
+  }, [running, vncState, fbSize.w, fbSize.h, vncAttempt]);
+
+  const sseAlert = sseState === 'error' && (
+    <div className="comp-sse-alert" role="status" data-comp-sse-alert="1">
+      <WifiOff size={14} />
+      <span>Eventos ao vivo desconectados · reconectando automaticamente…</span>
+    </div>
+  );
+
   const screen = (
     <div
       ref={wrapRef}
       className={'computer-screen' + (human ? ' human' : '') + (isFullscreen ? ' is-fullscreen' : '') + (cssFs ? ' css-fullscreen' : '')}
       data-comp-fullscreen={isFullscreen ? '1' : '0'}
+      data-vnc-state={running ? vncState : 'stopped'}
     >
       {running ? (
         <>
@@ -972,12 +1135,31 @@ export default function Computer() {
             title={t('comp.title')}
             className="computer-frame"
             tabIndex={0}
-            onLoad={syncViewerControl}
+            onLoad={onViewerLoad}
           />
+          {vncState === 'connecting' && (
+            <div className="comp-vnc-skeleton" role="status" data-vnc-skeleton="1">
+              <div className="comp-vnc-shimmer" />
+              <div className="comp-vnc-skel-card">
+                <span className="spin" />
+                <span>Conectando à tela remota…</span>
+              </div>
+            </div>
+          )}
+          {(vncState === 'reconnecting' || vncState === 'disconnected') && (
+            <div className={'comp-vnc-state-bar ' + (vncState === 'disconnected' ? 'err' : 'warn')} role="status" data-vnc-banner={vncState}>
+              <span className={'nav-dot ' + (vncState === 'disconnected' ? 'err' : 'warn')} />
+              <span>{vncState === 'disconnected' ? 'Conexão VNC perdida' : 'Reconectando à tela remota…'}</span>
+              <button type="button" className="comp-tbtn press" onClick={reconnectViewer} data-vnc-reconnect="1">
+                <RefreshCw size={13} /><span>Reconectar</span>
+              </button>
+            </div>
+          )}
           <BotCursorOverlay
             visible={running && !human && cursorEnabled}
             rect={canvasRect}
             fb={fbSize}
+            viewport={viewportRect}
             cursor={cursor}
             badge={cursorBadge}
             ripples={ripples}
@@ -1258,9 +1440,17 @@ export default function Computer() {
               <><span className="nav-dot" /><span>{t('comp.stoppedState')}</span></>
             )}
           </span>
-          {currentDomain && <span className="muted small ellipsis">{currentDomain}</span>}
+          {streamStatus ? (
+            <span className={'comp-stream-pill ' + streamStatus.kind} data-comp-stream-status={streamStatus.state}>
+              <span className={'nav-dot ' + (streamStatus.kind === 'muted' ? 'warn' : streamStatus.kind)} />
+              <span>{streamStatus.label}</span>
+            </span>
+          ) : (
+            currentDomain && <span className="muted small ellipsis">{currentDomain}</span>
+          )}
         </div>
 
+        {sseAlert}
         {needBanner}
 
         <div className="comp-mview" data-comp-mview="1">
@@ -1362,7 +1552,7 @@ export default function Computer() {
                 onAnnotate={() => { setMobileSheet(null); setAnnotating(true); }}
                 onTeach={() => { setMobileSheet(null); teach(); }}
                 onScreenshot={() => { setMobileSheet(null); openImage(bridge.computerScreenshotUrl(), t('comp.screenshot')); }}
-                onReconnect={() => { setMobileSheet(null); setViewerKey((k) => k + 1); }}
+                onReconnect={() => { setMobileSheet(null); reconnectViewer(); }}
                 onStop={() => { setMobileSheet(null); stop(); }}
                 onStart={() => { setMobileSheet(null); start(); }}
               />
@@ -1412,7 +1602,7 @@ export default function Computer() {
   return (
     <div className="page comp-page-desktop">
       <ErrorBox error={st.error} onRetry={() => st.reload()} />
-
+      {sseAlert}
       {needBanner}
 
       <div className="card comp-main-card">
@@ -1512,7 +1702,7 @@ export default function Computer() {
                   onAnnotate={() => { setDeskPop(null); setAnnotating(true); }}
                   onTeach={() => { setDeskPop(null); teach(); }}
                   onScreenshot={() => { setDeskPop(null); openImage(bridge.computerScreenshotUrl(), t('comp.screenshot')); }}
-                  onReconnect={() => { setDeskPop(null); setViewerKey((k) => k + 1); }}
+                  onReconnect={() => { setDeskPop(null); reconnectViewer(); }}
                   onStop={() => { setDeskPop(null); stop(); }}
                   onStart={() => { setDeskPop(null); start(); }}
                 />
@@ -1522,6 +1712,21 @@ export default function Computer() {
         </div>
 
         {screen}
+
+        {running && streamStatus && (
+          <div className="comp-statusbar">
+            <span className={'comp-stream-pill ' + streamStatus.kind} data-comp-stream-status={streamStatus.state}>
+              <span className={'nav-dot ' + (streamStatus.kind === 'muted' ? 'warn' : streamStatus.kind)} />
+              <span>{streamStatus.label}</span>
+            </span>
+            {currentDomain && <span className="muted small ellipsis">{currentDomain}</span>}
+            {vncState === 'disconnected' && (
+              <button type="button" className="ghost small" style={{ marginLeft: 'auto', padding: '3px 9px' }} onClick={reconnectViewer}>
+                <RefreshCw size={12} /> Reconectar
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="comp-disc" data-comp-disc="1">

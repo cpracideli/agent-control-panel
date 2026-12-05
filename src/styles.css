@@ -3993,9 +3993,9 @@ html.in-call :is(.head-capsule, .glass-btn, .dock-capsule, .composer, .toast):no
 .comp-tbtn.active { background: var(--active); color: var(--accent); }
 .comp-tbtn.pri { background: var(--accent); color: #fff; }
 .comp-tbtn.pri:hover:not(:disabled) { filter: brightness(1.06); background: var(--accent); }
-.comp-tbtn.warn { background: var(--warn); color: #fff; }
-.comp-tbtn.warn:hover:not(:disabled) { filter: brightness(1.05); background: var(--warn); }
-.comp-tbtn.ok { background: var(--ok); color: #fff; }
+.comp-tbtn.warn { background: var(--warn) !important; color: #fff; }
+.comp-tbtn.warn:hover:not(:disabled) { filter: brightness(1.05); background: var(--warn) !important; }
+.comp-tbtn.ok { background: var(--ok) !important; color: #fff; }
 .comp-tbtn.icon { width: 36px; padding: 0; }
 .comp-sug-dot {
   position: absolute; top: -2px; right: -2px; width: 10px; height: 10px;
@@ -4185,8 +4185,8 @@ html.comp-in-fs .dock, html.comp-in-fs .topbar { opacity: 0; pointer-events: non
   color: var(--text); font-size: 11px; font-weight: 600; position: relative; padding: 4px 2px;
 }
 .comp-mbar > button:disabled { opacity: .4; }
-.comp-mbar > button.pri { background: var(--accent); color: #fff; }
-.comp-mbar > button.warn { background: var(--warn); color: #fff; }
+.comp-mbar > button.pri { background: var(--accent) !important; color: #fff; }
+.comp-mbar > button.warn { background: var(--warn) !important; color: #fff; }
 .comp-mbar > button.icon { width: 44px; }
 .comp-msug-dot {
   position: absolute; top: 6px; right: calc(50% - 16px); width: 9px; height: 9px;
@@ -4261,10 +4261,62 @@ html.comp-in-fs .dock, html.comp-in-fs .topbar { opacity: 0; pointer-events: non
   font-size: 12px; color: var(--warn-ink); font-weight: 600;
   font-variant-numeric: tabular-nums; margin-top: 3px;
 }
-.comp-mneed-ctas { display: flex; gap: 6px; margin-top: 10px; }
-.comp-mneed-ctas .comp-tbtn:not(.icon) { flex: 1; min-height: 42px; }
-.comp-mneed-ctas .comp-tbtn.icon { width: 42px; min-height: 42px; }
+.comp-mneed-ctas { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.comp-mneed-ctas .comp-tbtn:not(.icon) { flex: 1 1 auto; min-height: 42px; min-width: 0; }
+.comp-mneed-ctas .comp-tbtn.icon { width: 42px; min-height: 42px; flex: none; }
 .comp-fs-need-meta {
   display: flex; gap: 5px; flex-wrap: wrap; font-size: 11.5px;
   color: var(--warn-ink); font-weight: 600; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Onda 2 (74f17a): Feedback real VNC + SSE + Skeleton ---------- */
+.comp-statusbar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 4px 0; min-height: 28px;
+}
+.comp-stream-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  font-variant-numeric: tabular-nums; background: var(--sunken); color: var(--muted);
+}
+.comp-stream-pill.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok-ink); }
+.comp-stream-pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn-ink); }
+.comp-stream-pill.err { background: color-mix(in srgb, var(--err) 16%, transparent); color: var(--err); }
+.comp-sse-alert {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--warn) 14%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 34%, transparent);
+  color: var(--warn-ink); font-size: 12.5px; font-weight: 600;
+}
+.comp-vnc-skeleton {
+  position: absolute; inset: 0; z-index: 8; display: grid; place-items: center;
+  background: #111622; overflow: hidden;
+}
+.comp-vnc-shimmer {
+  position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, .07) 48%, transparent 72%);
+  background-size: 220% 100%; animation: compSkelShimmer 1.5s linear infinite;
+}
+@keyframes compSkelShimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+.comp-vnc-skel-card {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 10px;
+  padding: 10px 16px; border-radius: 999px; font-size: 13.5px; font-weight: 600;
+  color: #f1f5f9; background: rgba(15, 23, 42, .78);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .4), inset 0 0 0 .5px rgba(255, 255, 255, .14);
+}
+.comp-vnc-state-bar {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 12;
+  display: inline-flex; align-items: center; gap: 10px; padding: 7px 8px 7px 14px;
+  border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--text);
+  background: color-mix(in srgb, var(--card) 90%, transparent);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .42), inset 0 0 0 1px var(--line);
+  max-width: calc(100% - 24px);
+}
+.comp-vnc-state-bar.err { box-shadow: 0 10px 30px rgba(0, 0, 0, .42), inset 0 0 0 1px color-mix(in srgb, var(--err) 55%, transparent); }
+.comp-vnc-state-bar .comp-tbtn { min-height: 30px; padding: 0 11px; font-size: 12.5px; }
+@media (prefers-reduced-motion: reduce) {
+  .comp-vnc-shimmer { animation: none; }
 }
