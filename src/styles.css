@@ -4161,3 +4161,43 @@ html.comp-in-fs .dock, html.comp-in-fs .topbar { opacity: 0; pointer-events: non
 @media (prefers-reduced-motion: reduce) {
   .comp-fs-hud, .comp-fs-handle { transition: none; }
 }
+
+/* ---------- Onda 1 (89da85): Paridade mobile e ergonomia em retrato ---------- */
+.comp-page-mobile { gap: 12px; }
+.comp-mhead-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px; }
+.comp-mview {
+  border-radius: 16px; overflow: hidden; background: var(--card); box-shadow: var(--shadow);
+}
+.comp-mview .computer-screen:not(.is-fullscreen) {
+  min-height: 0 !important; height: auto !important; aspect-ratio: 16 / 10;
+  width: 100%; border-radius: 0; border: 0; box-shadow: none;
+}
+.comp-mview .computer-screen.human:not(.is-fullscreen) {
+  box-shadow: inset 0 0 0 2px var(--warn);
+}
+.comp-mbar {
+  display: grid; grid-template-columns: 1.45fr 1fr 1fr 1fr auto; gap: 4px; padding: 6px;
+  background: var(--card); border-top: .5px solid var(--line);
+}
+.comp-mbar > button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; min-height: 50px; border-radius: 12px; background: transparent;
+  color: var(--text); font-size: 11px; font-weight: 600; position: relative; padding: 4px 2px;
+}
+.comp-mbar > button:disabled { opacity: .4; }
+.comp-mbar > button.pri { background: var(--accent); color: #fff; }
+.comp-mbar > button.warn { background: var(--warn); color: #fff; }
+.comp-mbar > button.icon { width: 44px; }
+.comp-msug-dot {
+  position: absolute; top: 6px; right: calc(50% - 16px); width: 9px; height: 9px;
+  border-radius: 50%; background: var(--ok); border: 2px solid var(--card);
+}
+.comp-murl {
+  display: flex; align-items: center; gap: 8px; background: var(--card);
+  border-radius: 14px; padding: 6px 6px 6px 12px; box-shadow: var(--shadow);
+}
+.comp-murl input {
+  flex: 1; min-width: 0; border: 0; background: transparent; outline: 0;
+  font-size: 16px; color: var(--text); padding: 0; box-shadow: none;
+}
+.comp-mgrp { margin-top: 2px; }

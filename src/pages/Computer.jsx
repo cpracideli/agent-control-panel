@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Download, Ellipsis, ExternalLink, Eye, Globe, GraduationCap, Hand, History, Keyboard, KeyRound, Laptop, Lock, Maximize2, Minimize2, Monitor, MousePointer2, PenTool, Pin, Play, Plus, Power, RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2 } from 'lucide-react';
 import { bridge } from '../api.js';
 import { store, useT } from '../i18n.jsx';
-import { Badge, Btn, Card, ErrorBox, Field, Modal, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
+import { Badge, Btn, Card, ErrorBox, Field, Modal, Sheet, useAction, useConfirm, useFmt, useLoad, useToast } from '../ui.jsx';
 import { imageLink, openImage } from '../viewer.jsx';
 import { ListGroup, Row, useIsMobile } from '../native.jsx';
 
@@ -472,6 +472,7 @@ export default function Computer() {
   const [teaching, setTeaching] = useState(false);
   const [annotating, setAnnotating] = useState(false);
   const [deskPop, setDeskPop] = useState(null); // null | 'vault' | 'more'
+  const [mobileSheet, setMobileSheet] = useState(null); // null | 'vault' | 'more' | 'timeline' | 'bridge'
   const [discOpen, setDiscOpen] = useState(false);
   const [discTab, setDiscTab] = useState('tl'); // 'tl' | 'lb' | 'dt'
   const [lbStats, setLbStats] = useState({ total: 0, online: 0 });
@@ -885,6 +886,7 @@ export default function Computer() {
     }
     setDeskPop(null);
     setHudPop(null);
+    setMobileSheet(null);
     const r = await run('fill', () => bridge.computerFillLogin({ name: secret.name }), 'Credenciais preenchidas sem expor a senha');
     if (r) tl.reload(true);
   };
@@ -1076,61 +1078,170 @@ export default function Computer() {
     </div>
   );
 
+  const frames = tl.data || [];
+  const lastFrame = frames[0];
+  const isHttps = /^https:\/\//i.test((url || d?.currentUrl || '').trim());
+
   if (mobile) {
-    const statusBadge = <Badge kind={running ? (needs ? 'warn' : 'ok') : 'muted'}>{running ? (human ? t('comp.youHaveControl') : t('comp.running')) : t('comp.stoppedState')}</Badge>;
     return (
-      <div className="page page-list">
+      <div className="page page-list comp-page-mobile" data-comp-mobile="1">
         <ErrorBox error={st.error} onRetry={() => st.reload()} />
+        <div className="comp-mhead-row">
+          <span className={'comp-who' + (running ? (human ? ' human' : ' bot') : ' off')}>
+            {running ? (
+              human
+                ? <><Hand size={14} /><span>{t('comp.youHaveControl')}</span></>
+                : <><span className="nav-dot ok" /><span>Bot no controle</span></>
+            ) : (
+              <><span className="nav-dot" /><span>{t('comp.stoppedState')}</span></>
+            )}
+          </span>
+          {currentDomain && <span className="muted small ellipsis">{currentDomain}</span>}
+        </div>
+
         {needBanner}
-        <ListGroup title={t('comp.screenTitle')}>{screen}</ListGroup>
-        <ListGroup title={t('comp.statusLbl')}>
-          <Row icon={Monitor} tint="ic-computer" label={t('comp.title')} value={statusBadge} sub={running && d?.currentUrl ? d.currentUrl : undefined} />
-          {running && (
-            <form className="group-row vrow" onSubmit={openUrl}>
-              <span className="row-ic ic-plain"><Globe size={17} /></span>
-              <label className="search grow"><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={d?.currentUrl || 'https://...'} aria-label={t('comp.openUrl')} /></label>
-              <Btn icon={ExternalLink} className="ghost small" type="submit" disabled={busy === 'open' || !url.trim()}>{t('comp.go')}</Btn>
-            </form>
-          )}
-        </ListGroup>
-        <ListGroup title={t('comp.actions')}>
-          {!running ? (
-            <Row icon={Play} tint="ic-chat" label={t('comp.start')} kind="accent" disabled={busy === 'start'} onClick={start} />
-          ) : (
-            <>
-              <Row icon={human ? Eye : Hand} tint={human ? 'ic-schedules' : 'ic-overview'} label={human ? t('comp.releaseControl') : t('comp.takeControl')} kind="accent" disabled={busy === 'ctrl'} onClick={toggleControl} chevron />
-              {human && <Row icon={KeyRound} tint="ic-plain" label="Digitar no navegador" onClick={openViewerKeyboard} chevron />}
-              <Row
-                icon={MousePointer2}
-                tint="ic-computer"
-                label={t('comp.cursor')}
-                value={<Badge kind={cursorEnabled ? 'ok' : 'muted'}>{cursorEnabled ? t('comp.cursorOn') : t('comp.cursorOff')}</Badge>}
-                onClick={toggleCursor}
-              />
-              <Row icon={GraduationCap} tint="ic-skills" label={t('comp.teach')} onClick={teach} chevron />
-              <Row icon={Camera} tint="ic-dashboards" label={t('comp.screenshot')} onClick={() => openImage(bridge.computerScreenshotUrl(), t('comp.screenshot'))} chevron />
-              <Row icon={RefreshCw} tint="ic-plain" label={t('comp.reconnect')} onClick={() => setViewerKey((k) => k + 1)} />
-              <Row icon={Maximize2} tint="ic-plain" label={t('pg.full')} onClick={fullscreen} />
-              <Row icon={Power} tint="ic-logout" label={t('comp.stop')} kind="danger" disabled={busy === 'stop'} onClick={stop} />
-            </>
-          )}
-        </ListGroup>
+
+        <div className="comp-mview" data-comp-mview="1">
+          {screen}
+          <div className="comp-mbar" data-comp-mbar="1">
+            {!running ? (
+              <button type="button" className="pri press" disabled={busy === 'start'} onClick={start} data-mbar-ctrl="1">
+                <Play size={18} />
+                <span>Iniciar</span>
+              </button>
+            ) : human ? (
+              <button type="button" className="warn press" disabled={busy === 'ctrl'} onClick={toggleControl} data-mbar-ctrl="1">
+                <Eye size={18} />
+                <span>Devolver</span>
+              </button>
+            ) : (
+              <button type="button" className="pri press" disabled={busy === 'ctrl'} onClick={toggleControl} data-mbar-ctrl="1">
+                <Hand size={18} />
+                <span>Assumir</span>
+              </button>
+            )}
+            <button type="button" className="press" disabled={!running || !human} onClick={openViewerKeyboard} data-mbar-kbd="1">
+              <Keyboard size={18} />
+              <span>Teclado</span>
+            </button>
+            <button type="button" className="press" disabled={!running} onClick={() => setMobileSheet('vault')} data-mbar-vault="1">
+              <KeyRound size={18} />
+              {suggestedSecrets.length > 0 && <span className="comp-msug-dot" />}
+              <span>Cofre</span>
+            </button>
+            <button type="button" className="press" disabled={!running} onClick={fullscreen} data-mbar-fs="1">
+              <Maximize2 size={18} />
+              <span>Tela cheia</span>
+            </button>
+            <button type="button" className="icon press" aria-label="Mais ações" onClick={() => setMobileSheet('more')} data-mbar-more="1">
+              <Ellipsis size={19} />
+            </button>
+          </div>
+        </div>
+
+        {running && (
+          <form className="comp-murl" onSubmit={openUrl}>
+            {isHttps ? <Lock size={15} className="comp-url-lock" /> : <Globe size={15} className="muted" />}
+            <input
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder={d?.currentUrl || 'https://...'}
+              aria-label={t('comp.openUrl')}
+            />
+            <button type="submit" className="comp-tbtn press" disabled={busy === 'open' || !url.trim()}>{t('comp.go')}</button>
+          </form>
+        )}
+
+        <div className="group comp-mgrp">
+          <button type="button" className="group-row press" onClick={() => setMobileSheet('timeline')} data-mrow-tl="1">
+            <span className="row-ic ic-dashboards"><History size={17} /></span>
+            <span className="grow">
+              <b>Linha do tempo</b>
+              <small className="muted ellipsis">
+                {frames.length} {frames.length === 1 ? 'frame' : 'frames'}{lastFrame ? ' · ' + f.ago(lastFrame.at) : ''}
+              </small>
+            </span>
+            <ChevronRight size={17} className="chev" />
+          </button>
+          <button type="button" className="group-row press" onClick={() => setMobileSheet('bridge')} data-mrow-lb="1">
+            <span className="row-ic ic-envs"><Laptop size={17} /></span>
+            <span className="grow">
+              <b>Local Bridge</b>
+              <small className="muted ellipsis">
+                {lbStats.total > 0 ? `${lbStats.online} de ${lbStats.total} online` : 'Conectar seu Mac ou PC pessoal'}
+              </small>
+            </span>
+            <ChevronRight size={17} className="chev" />
+          </button>
+        </div>
+
         {d && (
           <ListGroup title={t('comp.details')} footer={t('comp.profileHint')}>
             <Row label="Display" value={<code className="mono">{d.display}</code>} />
             {d.cdpUrl && <Row label="CDP" value={<code className="mono">{d.cdpUrl}</code>} />}
           </ListGroup>
         )}
-        <LocalBridgePanel />
 
-      {teaching && <TeachModal currentUrl={d?.currentUrl} onClose={() => setTeaching(false)} />}
+        {mobileSheet === 'vault' && (
+          <Sheet title="Preencher do Cofre" onClose={() => setMobileSheet(null)}>
+            <div data-msheet-vault="1">
+              <VaultListContent secrets={loginSecrets} currentDomain={currentDomain} busy={busy} onFill={fillFromVault} autoFocus={false} />
+            </div>
+          </Sheet>
+        )}
+        {mobileSheet === 'more' && (
+          <Sheet title="Mais ações" onClose={() => setMobileSheet(null)}>
+            <div data-msheet-more="1">
+              <ComputerMoreContent
+                running={running}
+                cursorEnabled={cursorEnabled}
+                busy={busy}
+                onToggleCursor={toggleCursor}
+                onAnnotate={() => { setMobileSheet(null); setAnnotating(true); }}
+                onTeach={() => { setMobileSheet(null); teach(); }}
+                onScreenshot={() => { setMobileSheet(null); openImage(bridge.computerScreenshotUrl(), t('comp.screenshot')); }}
+                onReconnect={() => { setMobileSheet(null); setViewerKey((k) => k + 1); }}
+                onStop={() => { setMobileSheet(null); stop(); }}
+                onStart={() => { setMobileSheet(null); start(); }}
+              />
+            </div>
+          </Sheet>
+        )}
+        {mobileSheet === 'timeline' && (
+          <Sheet title={`Linha do tempo (${frames.length})`} onClose={() => setMobileSheet(null)}>
+            <div className="stack" style={{ gap: 10 }}>
+              {running && (
+                <Btn icon={Camera} className="small" disabled={busy === 'cap'} onClick={() => run('cap', () => bridge.computerCaptureTimeline('manual'), 'Frame salvo').then(() => tl.reload(true))}>
+                  Capturar agora
+                </Btn>
+              )}
+              {!frames.length && <p className="muted small">Os snapshots automáticos aparecem aqui conforme o bot navega, faz login ou pede ajuda.</p>}
+              {frames.length > 0 && (
+                <div className="comp-frames-grid">
+                  {frames.slice(0, 12).map((fr) => (
+                    <a key={fr.id} {...imageLink(bridge.computerTimelineFrameUrl(fr.id), fr.label + ' · ' + f.date(fr.at))} className="comp-frame-card">
+                      <img src={bridge.computerTimelineFrameUrl(fr.id)} alt={fr.label} loading="lazy" />
+                      <div className="small ellipsis"><b>{fr.label}</b></div>
+                      <div className="muted small">{f.ago(fr.at)}</div>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Sheet>
+        )}
+        {mobileSheet === 'bridge' && (
+          <Sheet title="Meus Computadores — Local Bridge" onClose={() => setMobileSheet(null)}>
+            <LocalBridgePanel embedded onCount={setLbStats} />
+          </Sheet>
+        )}
+
+        {teaching && <TeachModal currentUrl={d?.currentUrl} onClose={() => setTeaching(false)} />}
+        {annotating && <AnnotateModal currentUrl={d?.currentUrl} onClose={() => setAnnotating(false)} />}
       </div>
     );
   }
 
-  const frames = tl.data || [];
-  const lastFrame = frames[0];
-  const isHttps = /^https:\/\//i.test((url || d?.currentUrl || '').trim());
   const discSummary = [
     `${frames.length} ${frames.length === 1 ? 'frame' : 'frames'}${lastFrame ? ` · último: "${lastFrame.label}" ${f.ago(lastFrame.at)}` : ''}`,
     lbStats.total > 0 ? `Local Bridge (${lbStats.online}/${lbStats.total})` : null,
