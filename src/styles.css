@@ -4982,8 +4982,18 @@ button.cs-done-chip { display: inline-flex; align-items: center; gap: 5px; min-h
     -webkit-backdrop-filter: var(--lg-filter); backdrop-filter: var(--lg-filter);
     border-color: color-mix(in srgb, var(--muse-color, var(--accent)) 28%, transparent);
   }
-  .chat-head .muse-compact-copy { max-width: 96px; }
-  .chat-head .proj-pill { min-width: 72px; }
+  .chat-head { gap: 4px; }
+  .chat-head .muse-compact-copy, .chat-head .muse-compact-chev { display: none; }
+  .chat-head .muse-compact-slot { flex: none; }
+  .chat-head .muse-compact-btn { padding: 3px 4px; min-width: 0; width: 46px; justify-content: center; }
+  .chat-head .head-capsule { gap: 0; }
+  .chat-head .head-capsule button { width: 40px; height: 40px; flex: none; }
+  .chat-head .proj-pill { flex: 1 1 auto; min-width: 72px; max-width: none; }
+  /* solid top band so chat text never shows through the pills */
+  .chat-head::before {
+    background: linear-gradient(180deg, var(--bg) 0%, var(--bg) 72%, color-mix(in srgb, var(--bg) 60%, transparent) 88%, transparent 100%);
+    -webkit-mask-image: none; mask-image: none;
+  }
 }
 
 /* Dot indicator in desktop bot picker when avatar is already hosted by Muse/Compact (ZERO duplicate avatar) */
