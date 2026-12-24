@@ -390,21 +390,25 @@ function toM4a(name, buf) {
   return job;
 }
 
-app.get('/api/bridge/web/files/:name', auth, async (req, res) => {
+// Shared by web chat files and artifacts: whole-file fetch from the bridge, optional ?as=m4a, then byte ranges.
+async function serveBridgeFile(req, res, upstream) {
+  const name = String(req.params.name || '');
+  // "." / ".." would be normalised by fetch() into another /admin route.
+  if (name === '.' || name === '..' || /[\/\\\0]/.test(name)) return res.status(404).json({ error: 'arquivo não encontrado' });
   if (!BRIDGE_TOKEN) return res.status(503).json({ error: 'BRIDGE_ADMIN_TOKEN não configurado no painel' });
   try {
-    const r = await fetch(BRIDGE_URL + '/admin/web/files/' + encodeURIComponent(req.params.name) + (req.query.download ? '?download=1' : ''), { headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` } });
+    const r = await fetch(BRIDGE_URL + upstream + encodeURIComponent(name) + (req.query.download ? '?download=1' : ''), { headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` } });
     if (!r.ok) return res.status(r.status === 401 ? 502 : r.status).json({ error: 'arquivo não encontrado' });
     let buf = Buffer.from(await r.arrayBuffer());
     let ctype = r.headers.get('content-type') || 'application/octet-stream';
-    if (req.query.as === 'm4a' && !req.query.download && needsM4a(req.params.name, ctype)) {
-      try { buf = await toM4a(req.params.name, buf); ctype = 'audio/mp4'; }
+    if (req.query.as === 'm4a' && !req.query.download && needsM4a(name, ctype)) {
+      try { buf = await toM4a(upstream + name, buf); ctype = 'audio/mp4'; }
       catch (e) { console.error('m4a transcode failed:', e.message); }
     }
     const size = buf.length;
     res.setHeader('Content-Type', ctype);
     res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('Cache-Control', upstream === '/admin/web/files/' ? 'private, max-age=86400' : 'private, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const cd = r.headers.get('content-disposition');
     if (cd) res.setHeader('Content-Disposition', cd);
@@ -420,7 +424,9 @@ app.get('/api/bridge/web/files/:name', auth, async (req, res) => {
   } catch (e) {
     res.status(502).json({ error: 'Bridge inacessível: ' + (e.cause?.code || e.message) });
   }
-});
+}
+app.get('/api/bridge/web/files/:name', auth, (req, res) => serveBridgeFile(req, res, '/admin/web/files/'));
+app.get('/api/bridge/artifacts/file/:name', auth, (req, res) => serveBridgeFile(req, res, '/admin/artifacts/file/'));
 
 // ---------- Web Push (VAPID keys & subscriptions persisted in the bridge's ~/.bridge/push.json) ----------
 let vapidCache = null;
