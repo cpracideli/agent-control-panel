@@ -198,7 +198,7 @@ app.get('/api/me', async (req, res) => {
 });
 
 // ---------- per-user preferences (persisted in the bridge's settings.json) ----------
-const VALID_DOCK_PAGES = new Set(['command', 'status', 'workflows', 'chat', 'calls', 'bots', 'computer', 'skills', 'board', 'dashboards', 'schedules', 'artifacts', 'memory', 'usage', 'overview', 'providers', 'mcp', 'envs', 'logs', 'search', 'inbox', 'more']);
+const VALID_DOCK_PAGES = new Set(['command', 'hoje', 'projects', 'status', 'workflows', 'chat', 'calls', 'bots', 'computer', 'skills', 'board', 'dashboards', 'schedules', 'artifacts', 'memory', 'usage', 'overview', 'providers', 'mcp', 'envs', 'logs', 'search', 'inbox', 'more']);
 function parseDockPref(raw) {
   if (raw === null || raw === undefined) return null;
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 5) return undefined;
